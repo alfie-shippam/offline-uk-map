@@ -1,0 +1,20 @@
+{
+  "name": "offline-uk-map",
+  "version": "1.0.0",
+  "description": "Offline map of the whole UK: browse, search places and postcodes, OS grid references - no internet needed.",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node --no-warnings server.mjs",
+    "setup-data": "node --no-warnings scripts/setup-data.mjs"
+  },
+  "type": "module",
+  "dependencies": {
+    "@protomaps/basemaps": "^5.7.2",
+    "maplibre-gl": "^6.20.0",
+    "pmtiles": "^4.5.0"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
+  }
+}
