@@ -6,6 +6,7 @@ import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { bytesToHeader, tileIdToZxy } from 'pmtiles';
+import { readFeatures } from '../../map-tiles.mjs';
 import { deserializeDirectory } from './pmtiles-extract.mjs';
 import { CATEGORIES } from '../../public/resources.js';
 
@@ -17,60 +18,18 @@ function readAt(fd, offset, length) {
   return b;
 }
 
-// ---------- vector tile reading (protobuf), only what is needed here ----------
-class Pb {
-  constructor(buf) { this.b = buf; this.p = 0; }
-  get more() { return this.p < this.b.length; }
-  varint() {
-    let v = 0, mult = 1, x;
-    do { x = this.b[this.p++]; v += (x & 127) * mult; mult *= 128; } while (x & 128);
-    return v;
-  }
-  /** Next field as [number, value]; value is a number or a byte range. */
-  field() {
-    const tag = this.varint(), type = tag & 7, n = Math.floor(tag / 8);
-    if (type === 0) return [n, this.varint()];
-    if (type === 2) { const len = this.varint(); this.p += len; return [n, this.b.subarray(this.p - len, this.p)]; }
-    this.p += type === 1 ? 8 : 4;
-    return [n, null];
-  }
-}
-const zigzag = (n) => (n % 2 ? -(n + 1) / 2 : n / 2);
-
+const POIS = new Set(['pois']);
 function readPois(tile, z, x, y, emit) {
-  const t = new Pb(tile);
-  while (t.more) {
-    const [f, layer] = t.field();
-    if (f !== 3) continue;
-    const features = [], keys = [], vals = [];
-    let name = '', extent = 4096;
-    for (const l = new Pb(layer); l.more;) {
-      const [k, v] = l.field();
-      if (k === 1) { name = v.toString(); if (name !== 'pois') break; }
-      else if (k === 2) features.push(v);
-      else if (k === 3) keys.push(v.toString());
-      else if (k === 4) { const val = new Pb(v), [vt, raw] = val.field(); vals.push(vt === 1 ? raw.toString() : null); }
-      else if (k === 5) extent = v;
-    }
-    if (name !== 'pois') continue;
-    for (const feat of features) {
-      let tags = null, geom = null;
-      for (const q = new Pb(feat); q.more;) { const [k, v] = q.field(); if (k === 2) tags = v; else if (k === 4) geom = v; }
-      if (!tags || !geom) continue;
-      const props = {};
-      for (const q = new Pb(tags); q.more;) { const k = keys[q.varint()]; props[k] = vals[q.varint()]; }
-      const cat = KIND_CAT.get(props.kind);
-      if (!cat) continue;
-      const q = new Pb(geom);
-      q.varint(); // "move to" command
-      const px = zigzag(q.varint()), py = zigzag(q.varint());
-      if (px < 0 || py < 0 || px >= extent || py >= extent) continue; // belongs to the neighbouring tile
-      const n = 2 ** z;
-      const lon = ((x + px / extent) / n) * 360 - 180;
-      const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + py / extent)) / n))) * 180) / Math.PI;
-      emit([cat, props.kind, props['name:en'] || props.name || '', lat, lon]);
-    }
-  }
+  readFeatures(tile, POIS, ({ props, extent, parts }) => {
+    const cat = KIND_CAT.get(props.kind);
+    if (!cat) return;
+    const [px, py] = parts()[0][0];
+    if (px < 0 || py < 0 || px >= extent || py >= extent) return; // belongs to the neighbouring tile
+    const n = 2 ** z;
+    const lon = ((x + px / extent) / n) * 360 - 180;
+    const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + py / extent)) / n))) * 180) / Math.PI;
+    emit([cat, props.kind, props['name:en'] || props.name || '', lat, lon]);
+  });
 }
 
 // ---------- worker: read a share of the tiles ----------

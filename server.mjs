@@ -9,6 +9,7 @@ import { Worker } from 'node:worker_threads';
 import { ROOT, DATA_DIR, MAP_FILE, SEARCH_DB, RESOURCES_DB, ASSETS_DIR, ROUTING_DIR, PORT } from './config.mjs';
 import { parseGridRef, gridRef } from './public/osgrid.js';
 import { CATEGORIES } from './public/resources.js';
+import { SIGHTS, DISTANCES, RADII } from './public/sights.js';
 import { ResourceIndex } from './resource-index.mjs';
 
 const LAN = process.argv.includes('--lan');
@@ -122,7 +123,7 @@ const routing = { state: 'missing', worker: null, pending: new Map(), nextId: 1,
 function startRouting() {
   if (!fs.existsSync(path.join(ROUTING_DIR, 'graph.bin'))) return;
   routing.state = 'loading';
-  const w = new Worker(new URL('./router-worker.mjs', import.meta.url), { workerData: { dir: ROUTING_DIR, resourcesDb: RESOURCES_DB } });
+  const w = new Worker(new URL('./router-worker.mjs', import.meta.url), { workerData: { dir: ROUTING_DIR, resourcesDb: RESOURCES_DB, mapFile: MAP_FILE } });
   routing.worker = w;
   w.on('message', (msg) => {
     if ('ready' in msg) {
@@ -180,6 +181,20 @@ async function handleReach(url, res) {
   const minutes = REACH_MINUTES.filter((m) => m <= max).slice(-3);
   try { json(res, 200, await inWorker('reach', { lon, lat, mode, minutes })); }
   catch (err) { json(res, err.status || 500, { error: err.message }); }
+}
+
+// ---------- where am I? ----------
+async function handleLocate(url, res) {
+  if (!routingReady(res)) return; // runs in the same worker
+  const [lon, lat] = (url.searchParams.get('point') || '').split(',').map(Number), radius = Number(url.searchParams.get('radius'));
+  let clues;
+  try { clues = JSON.parse(url.searchParams.get('clues')); } catch { /* reported below */ }
+  const ok = (c) => c && DISTANCES.some(([id]) => id === c.distance)
+    && (typeof c.name === 'string' ? /[\p{L}\p{N}]/u.test(c.name) && c.name.length <= 80 : SIGHTS.some((s) => s.id === c.sight));
+  if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lat) > 80 || !RADII.includes(radius)) return json(res, 400, { error: 'Need an area to search' });
+  if (!Array.isArray(clues) || !clues.length || clues.length > 12 || !clues.every(ok)) return json(res, 400, { error: 'Need 1 to 12 things you can see' });
+  try { json(res, 200, await inWorker('locate', { lon, lat, radius, clues })); }
+  catch (err) { json(res, 500, { error: err.message }); }
 }
 
 // ---------- resources in view ----------
@@ -252,6 +267,7 @@ const server = http.createServer((req, res) => {
   if (p === '/api/route') return handleRoute(url, res);
   if (p === '/api/sheet') return handleRoute(url, res, 'sheet');
   if (p === '/api/reach') return handleReach(url, res);
+  if (p === '/api/locate') return handleLocate(url, res);
   if (p === '/api/resources') {
     try { return handleResources(url, res); }
     catch (err) { return json(res, 500, { error: err.message }); }

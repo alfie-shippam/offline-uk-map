@@ -83,6 +83,36 @@
     <div id="reach-list"></div>
   </section>
 
+  <section id="locate-panel" class="panel directions" hidden aria-label="Where am I?">
+    <header class="dir-head">
+      <div class="tabs" role="tablist" aria-label="Where am I?">
+        <button role="tab" data-ltab="see">What I can see</button>
+        <button role="tab" data-ltab="bearings">Compass bearings</button>
+      </div>
+      <button class="icon-btn" id="locate-close" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 24 24"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4Z"/></svg></button>
+    </header>
+    <div class="locate-body">
+      <div id="locate-see">
+        <div class="reach-from">
+          <input id="locate-q" type="search" autocomplete="off" spellcheck="false" placeholder="Roughly where? Town, postcode…" aria-label="Roughly where are you?">
+          <ul id="locate-results" class="results" role="listbox" hidden></ul>
+        </div>
+        <div class="limits" id="locate-radius" role="radiogroup" aria-label="Search within"></div>
+        <ul id="locate-clues" class="clues"></ul>
+        <form id="locate-sign" class="sign">
+          <input id="locate-text" type="text" maxlength="80" autocomplete="off" spellcheck="false" placeholder="Name on a sign: A39, Mill Lane…" aria-label="Name on a sign, or something you can see">
+          <button class="btn small">Add</button>
+        </form>
+        <div id="locate-chips" class="chips" role="group" aria-label="Things you can see"></div>
+      </div>
+      <div id="locate-bearings" hidden>
+        <ol id="locate-marks" class="marks"></ol>
+        <div class="marks-add"><button id="locate-add" class="link-btn">+ Add landmark</button></div>
+      </div>
+      <div id="locate-result" aria-live="polite"></div>
+    </div>
+  </section>
+
   <div class="toolbar" role="toolbar" aria-label="Map tools">
     <button id="btn-style" class="tool" title="Map style" aria-label="Change map style">
       <svg viewBox="0 0 24 24"><path d="m12 2 10 5.5-10 5.5L2 7.5 12 2Zm-7.8 9.3L12 15.6l7.8-4.3 2.2 1.2-10 5.5-10-5.5 2.2-1.2Zm0 5L12 20.6l7.8-4.3 2.2 1.2L12 23 2 17.5l2.2-1.2Z"/></svg>
@@ -92,6 +122,9 @@
     </button>
     <button id="btn-reach" class="tool" title="What can I get to? (T)" aria-label="What can I get to?" aria-pressed="false">
       <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16Zm-1 3v5.4l4 3.9 1.4-1.4-3.4-3.3V7h-2Z"/></svg>
+    </button>
+    <button id="btn-locate" class="tool" title="Where am I? (W)" aria-label="Where am I?" aria-pressed="false">
+      <svg viewBox="0 0 24 24"><path d="M12 2a8 8 0 0 0-8 8c0 5.5 8 12 8 12s8-6.500 8-12a8 8 0 0 0-8-8Zm1 14h-2v-2h2v2Zm1.600-5.700-.7.7c-.6.6-.9 1-.9 2h-2v-.400c0-.900.400-1.700 1-2.300l.900-.900a1.300 1.300 0 1 0-2.200-.900H8.700a3.300 3.300 0 1 1 5.900 1.800Z"/></svg>
     </button>
     <button id="btn-measure" class="tool" title="Measure distance (M)" aria-label="Measure distance" aria-pressed="false">
       <svg viewBox="0 0 24 24"><path d="M2.6 15.4 15.4 2.6l6 6L8.6 21.4l-6-6Zm2.8 0 3.2 3.2L18.6 8.6l-3.2-3.2-1.4 1.4 1.4 1.4-1 1-1.4-1.4-1.2 1.2 2.1 2.1-1 1-2.1-2.1-1.2 1.2 1.4 1.4-1 1-1.4-1.4-1.2 1.2 2.1 2.1-1 1-2.1-2.1-1.4 1.4Z"/></svg>

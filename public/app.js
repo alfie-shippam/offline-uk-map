@@ -3,6 +3,7 @@ import { gridRef, inGB } from './osgrid.js';
 import { buildStyle } from './map-style.js';
 import { parseRouteQuery } from './route-query.js';
 import { CATEGORIES } from './resources.js';
+import { createLocate } from './locate.js';
 
 const { pmtiles } = window;
 const $ = (id) => document.getElementById(id);
@@ -164,6 +165,10 @@ map.on('click', (e) => {
   if (measuring) { addMeasurePoint([e.lngLat.lng, e.lngLat.lat]); return; }
   const nearby = map.queryRenderedFeatures([[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]]);
   const res = nearby.find((f) => f.source === 'resources')?.properties;
+  const mark = nearby.find((f) => f.geometry.type === 'Point' && f.properties?.name && f.source === 'protomaps');
+  // A landmark's own position is better than where the click landed.
+  const ll = mark?.geometry.coordinates ?? [e.lngLat.lng, e.lngLat.lat];
+  if (locate.click(ll, placeLabel(ll[1], ll[0], mark && (mark.properties['name:en'] || mark.properties.name)))) return;
   if (reachState.open && !reachState.ll) {
     setReachOrigin({ label: placeLabel(e.lngLat.lat, e.lngLat.lng, res?.name), ll: [e.lngLat.lng, e.lngLat.lat] });
     return;
@@ -335,6 +340,7 @@ function addMeasurePoint(ll) {
 function clearMeasure() { mMarkers.forEach((m) => m.remove()); mMarkers = []; mPoints = []; updateMeasure(); }
 function startMeasure() {
   closeReach();
+  locate.close();
   measuring = true;
   popup?.remove();
   $('btn-measure').setAttribute('aria-pressed', 'true');
@@ -502,6 +508,7 @@ function setStop(i, stop, opts = {}) {
 
 function openDirections() {
   if (dir.open) return;
+  locate.close();
   dir.open = true;
   $('dir-panel').hidden = false;
   document.querySelector('.topbar').hidden = true;
@@ -820,6 +827,7 @@ function setReachOrigin({ label, ll }, opts = { fit: true }) {
 
 function openReach(origin) {
   if (!reachState.open) {
+    locate.close();
     if (dir.open) closeDirections();
     if (measuring) stopMeasure();
     popup?.remove();
@@ -869,6 +877,20 @@ document.querySelectorAll('[data-minutes]').forEach((b) => b.addEventListener('c
   renderReachControls();
   updateReach({ fit: true });
 }));
+
+// ---------- where am I? ----------
+const locate = createLocate({
+  map, Marker: maplibregl.Marker, LngLatBounds: maplibregl.LngLatBounds, $, esc, store, suggest, placePopup, placeLabel, fmtMetric,
+  describe: (lat, lon) => osRef(lat, lon, 8) || fmtLL(lat, lon, 4),
+  onOpen: () => {
+    closeDirections();
+    closeReach();
+    if (measuring) stopMeasure();
+    popup?.remove();
+    document.querySelector('.topbar').hidden = true;
+  },
+  onClose: () => { document.querySelector('.topbar').hidden = false; },
+});
 
 // ---------- typed routes: "SW1A 1AA to BA1 1AA", "walk from X to Y via Z" ----------
 const MODE_NAME = { car: 'Driving', bike: 'Cycling', foot: 'Walking' };
@@ -920,5 +942,6 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'd' || e.key === 'D') dir.open ? closeDirections() : openDirections();
   else if (e.key === 'r' || e.key === 'R') toggleResourceMenu();
   else if (e.key === 't' || e.key === 'T') { e.preventDefault(); reachState.open ? closeReach() : openReach(); }
-  else if (e.key === 'Escape') { popup?.remove(); toggleResourceMenu(false); if (measuring) stopMeasure(); else if (dir.open) closeDirections(); else if (reachState.open) closeReach(); toggleSaved(false); $('style-menu').hidden = true; }
+  else if (e.key === 'w' || e.key === 'W') { e.preventDefault(); locate.isOpen() ? locate.close() : locate.open(); }
+  else if (e.key === 'Escape') { popup?.remove(); toggleResourceMenu(false); if (measuring) stopMeasure(); else if (dir.open) closeDirections(); else if (reachState.open) closeReach(); else locate.close(); toggleSaved(false); $('style-menu').hidden = true; }
 });

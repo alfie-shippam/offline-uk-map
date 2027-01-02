@@ -46,6 +46,16 @@ itself.
   fuel, shelter and tools close to the route. Bearings are from grid north; in
   Northern Ireland and the Channel Islands positions are lat/lon and bearings
   are from true north.
+- **Where am I?** (`W`). Works out your position without GPS, in two ways:
+  - *What I can see*: set roughly where you are, then add what's around you (a
+    church, a stream, a road number or street name on a sign) and how far away it
+    seems. Everywhere that fits is shaded, with the best spots listed.
+  - *Compass bearings*: pick two or more landmarks on the map and enter the bearing
+    from you to each. You get a grid reference and the likely margin of error, which
+    allows for about 3° of error in each bearing.
+
+  Both depend on what OpenStreetMap has recorded. Treat the answer as a strong hint,
+  and check it against what's around you.
 - **What can I get to?** (`T`, or **Reach from here** in any map popup). Pick a
   start, a way of travelling and a limit (15 minutes to 2 hours). The map shades
   everywhere you can reach and lists the nearest water, medical help, food, fuel,
@@ -147,9 +157,11 @@ setup-data.mjs ──► data/uk.pmtiles     vector tiles for the UK bounding bo
                    data/routing/        road graph: junctions, segments, shapes, spatial grid
                    data/assets/         glyph PBFs + sprite sheets
 server.mjs     ──► serves the app, the tiles (HTTP range requests), /api/search, /api/route,
-                   /api/sheet, /api/reach and /api/resources
+                   /api/sheet, /api/reach, /api/locate and /api/resources
 router.mjs     ──► A* route finding (runs in a worker thread) + turn-by-turn steps
 reach.mjs      ──► everywhere within a time limit: shaded areas + nearest resources
+locate.mjs     ──► "Where am I?" from what you can see (bearings: public/resection.js)
+map-tiles.mjs  ──► reads features straight from the map's tiles
 sheet.mjs      ──► data for the grab sheet: route, backup route, places on the way
 public/        ──► MapLibre GL + Protomaps basemap style, osgrid.js (WGS84 ⇄ OSGB36),
                    route-query.js (typed routes like "A to B via C")

@@ -83,7 +83,7 @@ svg { fill: currentColor; }
 .tool svg { width: 22px; height: 22px; }
 
 /* MapLibre controls sit under our toolbar */
-.maplibregl-ctrl-top-right { top: calc(max(12px, env(safe-area-inset-top)) + 232px); }
+.maplibregl-ctrl-top-right { top: calc(max(12px, env(safe-area-inset-top)) + 276px); }
 .maplibregl-ctrl-group { border-radius: var(--radius) !important; box-shadow: var(--shadow) !important; background: var(--bg) !important; }
 .maplibregl-ctrl-group button { width: 44px; height: 44px; }
 :root[data-theme="dark"] .maplibregl-ctrl-group button .maplibregl-ctrl-icon { filter: invert(1); }
@@ -278,6 +278,52 @@ svg { fill: currentColor; }
 #reach-list ul { list-style: none; margin: 0 0 6px; padding: 0 0 0 30px; }
 #reach-list li button { width: 100%; display: flex; gap: 10px; align-items: baseline; text-align: left; border: 0; background: transparent; padding: 7px 8px; border-radius: 8px; cursor: pointer; font-size: 14px; }
 #reach-list li small { display: block; color: var(--ink-2); }
+
+/* ---------- where am I? ---------- */
+.tabs { display: flex; flex: 1; gap: 4px; }
+.tabs button { border: 0; background: transparent; padding: 8px 12px; border-radius: 999px; cursor: pointer; color: var(--ink-2); font-weight: 600; font-size: 14px; }
+.tabs button:hover { background: var(--bg-2); }
+.tabs button[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.locate-body { overflow-y: auto; min-height: 260px; padding-top: 4px; }
+.clues { list-style: none; margin: 0 12px; padding: 0; }
+.clues li { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+.clues .what { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clues select { font: inherit; font-size: 13px; color: var(--ink); background: var(--bg-2); border: 1px solid var(--line); border-radius: 7px; padding: 5px; }
+.sign { display: flex; gap: 8px; margin: 6px 12px; }
+.sign input, .marks input {
+  flex: 1; min-width: 0; height: 36px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg-2);
+  color: var(--ink); font: inherit; font-size: 15px; padding: 0 10px; outline: none;
+}
+.sign input:focus, .marks input:focus { border-color: var(--accent); background: var(--bg); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 12px 10px; max-height: 112px; overflow-y: auto; }
+.chip { border: 1px solid var(--line); background: var(--bg); border-radius: 999px; padding: 4px 11px; font-size: 13px; cursor: pointer; }
+.chip:hover { background: var(--bg-2); }
+.marks { list-style: none; margin: 0; padding: 2px 10px; display: grid; gap: 6px; }
+.marks li { display: flex; align-items: center; gap: 8px; position: relative; }
+.marks input.deg { flex: none; width: 72px; }
+.marks .results {
+  position: absolute; z-index: 2; top: calc(100% + 4px); left: 30px; right: 0; margin: 0; padding: 6px; list-style: none;
+  background: var(--bg); border-radius: var(--radius); box-shadow: var(--shadow); max-height: 220px; overflow-y: auto;
+}
+.marks .results li { display: grid; gap: 2px; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+.marks .results li[aria-selected="true"], .marks .results li:hover { background: var(--bg-2); }
+.marks .results .name { font-weight: 600; }
+.marks .results .meta { font-size: 13px; color: var(--ink-2); }
+.marks-add { padding: 4px 12px 6px 40px; }
+#locate-result { border-top: 1px solid var(--line); padding: 10px 16px; font-size: 14px; }
+#locate-result p { margin: 0 0 8px; }
+#locate-result .fix { font-size: 20px; user-select: all; }
+#locate-result .btn { margin-bottom: 8px; }
+#locate-result .error { color: #c92a2a; }
+:root[data-theme="dark"] #locate-result .error { color: #ff8787; }
+.spots { margin: 0 -8px; padding: 0; list-style-position: inside; counter-reset: s; }
+.spots li { list-style: none; counter-increment: s; }
+.spots button { width: 100%; text-align: left; border: 0; background: transparent; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
+.spots button::before { content: counter(s) ". "; font-weight: 700; color: var(--accent); }
+.spots button:hover { background: var(--bg-2); }
+.spots small { display: block; color: var(--ink-2); font-size: 12px; }
+.spots .off { font-weight: 600; }
+.locate-centre { width: 18px; height: 18px; border-radius: 50%; border: 3px solid #e8590c; background: rgba(255, 255, 255, .8); cursor: grab; }
 
 @media (max-width: 600px) {
   .directions { left: 8px; right: 8px; width: auto; max-height: 60vh; }

@@ -133,8 +133,8 @@ function maskAt({ grid, cols, rows }, t) {
   return grow(m, 0);
 }
 
-/** Outlines of a cell mask as GeoJSON MultiPolygon coordinates. */
-function outline(mask, { cols, rows, west, south, dx, dy }) {
+/** Outlines of a cell mask as GeoJSON MultiPolygon coordinates. Gaps of up to minHole cells are ignored. */
+export function outline(mask, { cols, rows, west, south, dx, dy }, minHole = 40) {
   const on = (c, r) => mask[r * cols + c] === 1;
   // Number each connected patch, so that holes can be matched to the patch around them.
   const patch = new Int32Array(mask.length);
@@ -189,7 +189,7 @@ function outline(mask, { cols, rows, west, south, dx, dy }) {
       }
       area /= 2;
       if (area > 0) outers.set(id, [ring]);
-      else if (area < -40) holes.push([id, ring]); // smaller gaps between roads are just noise
+      else if (area < -minHole) holes.push([id, ring]);
     }
   }
   for (const [id, ring] of holes) outers.get(id)?.push(ring);
