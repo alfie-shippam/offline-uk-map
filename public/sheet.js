@@ -2,7 +2,7 @@
 import * as maplibregl from '/vendor/maplibre-gl/maplibre-gl.mjs';
 import { gridRef, toOSGB, inGB } from './osgrid.js';
 import { plusCode } from './plus-code.js';
-import { buildStyle } from './map-style.js';
+import { printStyle } from './map-style.js';
 import { CATEGORIES } from './resources.js';
 
 const $ = (id) => document.getElementById(id);
@@ -85,7 +85,7 @@ async function drawMap(data, stops, places) {
   const protocol = new window.pmtiles.Protocol({ metadata: true });
   maplibregl.addProtocol('pmtiles', protocol.tile);
   const map = new maplibregl.Map({
-    container: box, style: buildStyle('white'), bounds, fitBoundsOptions: { padding: 45, maxZoom: 16 },
+    container: box, style: printStyle(), bounds, fitBoundsOptions: { padding: 45, maxZoom: 16 },
     interactive: false, attributionControl: false, fadeDuration: 0, pixelRatio: 3, canvasContextAttributes: { preserveDrawingBuffer: true },
   });
   try {

@@ -1,13 +1,13 @@
 // The "Where am I?" panel: from what you can see, or from compass bearings.
 import { SIGHTS, DISTANCES, RADII, sightFor } from './sights.js';
 import { resect, BEARING_ERROR } from './resection.js';
+import { markSvg, markEl } from './marks.js';
 
-const COLOR = '#e8590c';
 const EMPTY = { type: 'FeatureCollection', features: [] };
 const feature = (type, coordinates, properties = {}) => ({ type: 'Feature', geometry: { type, coordinates }, properties });
 
 /** Everything it needs from the app is passed in. Returns { open, close, isOpen, click }. */
-export function createLocate({ map, Marker, LngLatBounds, $, esc, store, suggest, placePopup, placeLabel, describe, fmtMetric, onOpen, onClose }) {
+export function createLocate({ map, Marker, LngLatBounds, $, esc, store, suggest, placePopup, placeLabel, describe, fmtMetric, addOverlay, css, FIT, onOpen, onChange }) {
   const sightById = new Map(SIGHTS.map((s) => [s.id, s]));
   const st = {
     open: false, tab: store.get('locateTab', 'see'), radius: store.get('locateRadius', 5),
@@ -20,10 +20,11 @@ export function createLocate({ map, Marker, LngLatBounds, $, esc, store, suggest
     try {
       if (map.getSource('locate')) { map.getSource('locate').setData(st.data); return; }
       map.addSource('locate', { type: 'geojson', data: st.data });
-      map.addLayer({ id: 'locate-area', type: 'line', source: 'locate', filter: ['==', ['get', 'role'], 'search'], paint: { 'line-color': COLOR, 'line-width': 1.5, 'line-dasharray': [4, 3] } });
-      map.addLayer({ id: 'locate-fill', type: 'fill', source: 'locate', filter: ['==', ['get', 'role'], 'match'], paint: { 'fill-color': COLOR, 'fill-opacity': 0.3 } });
-      map.addLayer({ id: 'locate-edge', type: 'line', source: 'locate', filter: ['==', ['get', 'role'], 'match'], paint: { 'line-color': COLOR, 'line-width': 2 } });
-      map.addLayer({ id: 'locate-sight', type: 'line', source: 'locate', filter: ['==', ['get', 'role'], 'sightline'], paint: { 'line-color': COLOR, 'line-width': 2, 'line-dasharray': [2, 1.5] } });
+      const add = (id, type, role, paint) => addOverlay({ id, type, source: 'locate', filter: ['==', ['get', 'role'], role] }, paint);
+      add('locate-area', 'line', 'search', () => ({ 'line-color': css('--mark'), 'line-width': 1.5, 'line-dasharray': [4, 3] }));
+      add('locate-fill', 'fill', 'match', () => ({ 'fill-color': css('--mark'), 'fill-opacity': 0.28 }));
+      add('locate-edge', 'line', 'match', () => ({ 'line-color': css('--mark'), 'line-width': 2 }));
+      add('locate-sight', 'line', 'sightline', () => ({ 'line-color': css('--mark'), 'line-width': 2, 'line-dasharray': [2, 1.5] }));
     } catch { /* style still loading — redrawn on style.load */ }
   }
   map.on('style.load', () => { if (st.open) draw(); });
@@ -33,9 +34,7 @@ export function createLocate({ map, Marker, LngLatBounds, $, esc, store, suggest
     draw();
     st.markers.forEach((m) => m.remove());
     st.markers = pins.map(({ ll, text, title, landmark }) => {
-      const el = document.createElement('div');
-      el.className = `stop-pin ${landmark ? '' : 'last'}`;
-      el.textContent = text;
+      const el = markEl(landmark ? 'via' : 'last', text);
       el.title = title;
       el.addEventListener('click', (e) => { e.stopPropagation(); placePopup({ lng: ll[0], lat: ll[1] }, { title }); });
       return new Marker({ element: el }).setLngLat(ll).addTo(map);
@@ -44,9 +43,10 @@ export function createLocate({ map, Marker, LngLatBounds, $, esc, store, suggest
 
   function fit(points) {
     if (!points.length) return;
-    const b = new LngLatBounds(), wide = innerWidth > 600, panel = $('locate-panel');
+    const b = new LngLatBounds();
     points.forEach((p) => b.extend(p));
-    map.fitBounds(b, { padding: { top: wide ? 50 : panel.offsetHeight + 25, bottom: 50, left: wide ? panel.offsetWidth + 50 : 30, right: 80 }, maxZoom: 15 });
+    map.resize(); // the panel may have grown or shrunk
+    map.fitBounds(b, { padding: FIT, maxZoom: 15 });
   }
 
   const circle = () => Array.from({ length: 65 }, (_, i) => {
@@ -58,8 +58,8 @@ export function createLocate({ map, Marker, LngLatBounds, $, esc, store, suggest
     st.centreMarker?.remove();
     st.centreMarker = null;
     if (!st.open || st.tab !== 'see') return;
-    const el = document.createElement('div');
-    el.className = 'locate-centre';
+    const el = markEl('centre');
+    el.classList.add('drag');
     el.title = 'Middle of the search area — drag to move';
     st.centreMarker = new Marker({ element: el, draggable: true }).setLngLat(st.centre).addTo(map);
     el.addEventListener('click', (e) => e.stopPropagation());
@@ -85,9 +85,9 @@ export function createLocate({ map, Marker, LngLatBounds, $, esc, store, suggest
     $('locate-clues').innerHTML = st.clues.map((c, i) => `<li>
       <span class="what">${c.name ? `Sign: “${esc(c.name)}”` : esc(clueName(c))}</span>
       <select data-i="${i}" aria-label="How far away is: ${esc(clueName(c))}">${DISTANCES.map(([id, label]) => `<option value="${id}"${id === c.distance ? ' selected' : ''}>${label}</option>`).join('')}</select>
-      <button class="icon-btn" data-remove="${i}" title="Remove" aria-label="Remove ${esc(clueName(c))}">✕</button></li>`).join('');
+      <button class="icon-btn" data-remove="${i}" title="Remove" aria-label="Remove ${esc(clueName(c))}"><svg class="i"><use href="#i-close"/></svg></button></li>`).join('');
     const used = new Set(st.clues.map((c) => c.sight));
-    $('locate-chips').innerHTML = SIGHTS.filter((s) => !used.has(s.id)).map((s) => `<button class="chip" data-sight="${s.id}">${s.label}</button>`).join('');
+    $('locate-chips').innerHTML = SIGHTS.filter((s) => !used.has(s.id)).map((s) => `<button data-sight="${s.id}">${s.label}</button>`).join('');
   }
 
   function addClue(clue) {
@@ -126,13 +126,13 @@ export function createLocate({ map, Marker, LngLatBounds, $, esc, store, suggest
       feature('MultiPolygon', body.areas, { role: 'match' }),
     ], body.spots.map((s, i) => ({ ll: [s.lon, s.lat], text: String(i + 1), title: body.full ? `Possible position ${i + 1}` : `Near match ${i + 1}` })));
     const share = body.share * 100;
-    if (innerWidth <= 600) setTimeout(() => { if (mine === st.seq && st.open) fit(body.spots.length ? body.spots.map((s) => [s.lon, s.lat]) : circle()); }); // the panel has grown over the map
+    if (matchMedia('(max-width: 760px)').matches) setTimeout(() => { if (mine === st.seq && st.open) fit(body.spots.length ? body.spots.map((s) => [s.lon, s.lat]) : circle()); }); // the panel has grown
     const wide = share > 2 || body.patches > 8;
     const head = body.full
       ? `<p><strong>${body.patches === 1 ? '1 area matches' : `${body.patches.toLocaleString()} areas match`} everything</strong> (${share < 0.1 ? 'under 0.1' : share.toFixed(share < 10 ? 1 : 0)}% of the search area). You could be anywhere in the shading; the numbers are examples.${wide ? ' Add another clue to narrow it down: a road number or street name helps most.' : ''}</p>`
       : `<p><strong>Nowhere matches everything.</strong> ${body.spots.length ? 'These come closest.' : ''} ${missing.length ? `Not on the map in this area: ${esc(missing.join(', '))}.` : 'Something may be further away than it looks, or missing from the map.'} You could also widen the area.</p>`;
-    out.innerHTML = `${head}<ol class="spots">${body.spots.map((s, i) => `<li><button data-spot="${i}"><strong>${esc(describe(s.lat, s.lon))}</strong>
-      <small>${s.clues.map((c, k) => `<span class="${c.ok ? '' : 'off'}">${c.ok ? '' : '✕ '}${esc(clueName(st.clues[k]))} ${c.metres === null ? 'not found' : c.metres < 50 ? 'here' : fmtMetric(Math.round(c.metres / 10) * 10)}</span>`).join(' · ')}</small></button></li>`).join('')}</ol>`;
+    out.innerHTML = `${head}<ol class="spots">${body.spots.map((s, i) => `<li><button data-spot="${i}">${markSvg('last', i + 1)}<span><strong>${esc(describe(s.lat, s.lon))}</strong>
+      <small>${s.clues.map((c, k) => `<span class="${c.ok ? '' : 'off'}">${c.ok ? '' : '✕ '}${esc(clueName(st.clues[k]))} ${c.metres === null ? 'not found' : c.metres < 50 ? 'here' : fmtMetric(Math.round(c.metres / 10) * 10)}</span>`).join(' · ')}</small></span></button></li>`).join('')}</ol>`;
     out.querySelectorAll('[data-spot]').forEach((b) => b.addEventListener('click', () => {
       const s = body.spots[+b.dataset.spot];
       fit([[s.lon - 0.004, s.lat - 0.002], [s.lon + 0.004, s.lat + 0.002]]);
@@ -146,10 +146,10 @@ export function createLocate({ map, Marker, LngLatBounds, $, esc, store, suggest
     ol.innerHTML = '';
     st.marks.forEach((m, i) => {
       const li = document.createElement('li');
-      li.innerHTML = `<span class="stop-badge">${i + 1}</span>
-        <input class="lm" type="search" autocomplete="off" spellcheck="false" placeholder="Landmark: click it on the map" aria-label="Landmark ${i + 1}" value="${esc(m.label)}">
+      li.innerHTML = `${markSvg('via', i + 1)}
+        <input class="lm" type="search" autocomplete="off" spellcheck="false" placeholder="Click a landmark" aria-label="Landmark ${i + 1}" value="${esc(m.label)}">
         <input class="deg" type="number" min="0" max="360" step="1" inputmode="numeric" placeholder="°" aria-label="Bearing to landmark ${i + 1}, in degrees" value="${esc(m.bearing)}">
-        ${st.marks.length > 2 ? `<button class="icon-btn" title="Remove" aria-label="Remove landmark ${i + 1}">✕</button>` : ''}
+        ${st.marks.length > 2 ? `<button class="icon-btn" title="Remove" aria-label="Remove landmark ${i + 1}"><svg class="i"><use href="#i-close"/></svg></button>` : ''}
         <ul class="results" role="listbox" hidden></ul>`;
       const name = li.querySelector('.lm');
       suggest(name, li.querySelector('.results'), (r) => setMark(i, r.name, [r.lon, r.lat]));
@@ -194,7 +194,7 @@ export function createLocate({ map, Marker, LngLatBounds, $, esc, store, suggest
     fit([here, ...ready.map((m) => m.ll)]);
     out.innerHTML = `<p>You’re probably at<br><strong class="fix">${esc(describe(fix.lat, fix.lon))}</strong><br>or within about ${fmtMetric(Math.max(50, Math.round(fix.radius / 50) * 50))} of it, in the shaded area.</p>
       ${fix.agree ? '' : '<p class="error">The bearings don’t agree, so at least one is wrong. Don’t rely on this position until you have checked each landmark and bearing.</p>'}
-      <button class="btn small" id="locate-go">Show on map</button>
+      <button class="btn" id="locate-go">Show on map</button>
       ${ready.length === 2 ? '<p class="hint">Two bearings can’t show up a mistake. Add a third if you can.</p>' : ''}
       <p class="hint">Allows for about ${BEARING_ERROR}° of error in each bearing, including the small gap between a compass and the map’s north. Keep the compass away from metal, phones and cars.</p>`;
     $('locate-go').addEventListener('click', () => placePopup({ lng: fix.lon, lat: fix.lat }, { title: 'Your likely position' }));
@@ -218,14 +218,13 @@ export function createLocate({ map, Marker, LngLatBounds, $, esc, store, suggest
   }
 
   function open() {
-    if (st.open) return;
+    if (st.open) { onChange(); return; }
     onOpen();
     st.open = true;
-    $('locate-panel').hidden = false;
-    $('btn-locate').setAttribute('aria-pressed', 'true');
+    onChange();
     const c = map.getCenter();
     // Keep the earlier search area if it is still on screen.
-    if (!st.centre || !map.getBounds().contains(st.centre)) { st.centre = [c.lng, c.lat]; $('locate-q').value = placeLabel(c.lat, c.lng); }
+    if (!st.centre || !map.getBounds().contains(st.centre)) { st.centre = [c.lng, c.lat]; $('locate-q').value = 'Middle of the map'; }
     renderRadius();
     showTab(st.tab);
     if (st.tab === 'see') fit(circle());
@@ -236,11 +235,9 @@ export function createLocate({ map, Marker, LngLatBounds, $, esc, store, suggest
     st.open = false;
     st.seq++;
     clearTimeout(st.timer);
-    $('locate-panel').hidden = true;
-    $('btn-locate').setAttribute('aria-pressed', 'false');
     showCentre();
     setMap([]);
-    onClose();
+    onChange();
   }
 
   /** Map click: returns true if it was used to place a landmark. */
@@ -253,8 +250,7 @@ export function createLocate({ map, Marker, LngLatBounds, $, esc, store, suggest
   }
 
   document.querySelectorAll('[data-ltab]').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.ltab)));
-  $('btn-locate').addEventListener('click', () => (st.open ? close() : open()));
-  $('locate-close').addEventListener('click', close);
+  $('btn-locate').addEventListener('click', () => (st.open && !$('locate-panel').hidden ? close() : open()));
   $('locate-radius').addEventListener('click', (e) => {
     const km = +e.target.closest('[data-km]')?.dataset.km;
     if (!km) return;

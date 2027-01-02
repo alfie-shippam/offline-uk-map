@@ -4,187 +4,210 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Offline UK Map</title>
-  <meta name="theme-color" content="#1f6f5c">
+  <meta name="theme-color" content="#ffffff">
+  <script src="theme-boot.js"></script>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/vendor/maplibre-gl/maplibre-gl.css">
   <link rel="stylesheet" href="styles.css">
   <script src="/vendor/pmtiles/pmtiles.js"></script>
   <script src="/vendor/basemaps/basemaps.js"></script>
 </head>
-<body>
-  <div id="map" role="application" aria-label="Map of the United Kingdom"></div>
+<body data-view="home">
+  <svg hidden>
+    <defs>
+      <symbol id="i-locate" viewBox="0 0 24 24"><path d="M12 21.5s7.5-6.4 7.5-12a7.5 7.5 0 0 0-15 0c0 5.6 7.5 12 7.5 12Z"/><circle cx="12" cy="9.5" r="2.5"/></symbol>
+      <symbol id="i-route" viewBox="0 0 24 24"><path d="M6 13.5 11 22H1Z"/><path d="M8.5 15.5 14 9.5"/><circle cx="17.5" cy="6.5" r="5"/><circle cx="17.5" cy="6.5" r="1.6" class="solid"/></symbol>
+      <symbol id="i-reach" viewBox="0 0 24 24"><path d="M12 2c5 0 9 3.5 10 8s-2 11-8 12S3 19 2 13 6 2 12 2Z"/><path d="M12 7c3 0 5 2 5 5s-2 5-5 5-5-1.5-5-5 2-5 5-5Z"/><circle cx="12" cy="12" r="1.2" class="solid"/></symbol>
+      <symbol id="i-measure" viewBox="0 0 24 24"><path d="M3 12h18M3 7.5v9M21 7.5v9"/></symbol>
+      <symbol id="i-near" viewBox="0 0 24 24"><circle cx="7" cy="7" r="3.5"/><circle cx="17" cy="7" r="3.5"/><circle cx="7" cy="17" r="3.5"/><circle cx="17" cy="17" r="3.5"/></symbol>
+      <symbol id="i-saved" viewBox="0 0 24 24"><path d="M4 4h16v16H4Z"/><path d="M20 4v16H4Z" class="solid"/></symbol>
+      <symbol id="i-light" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18Z" class="solid"/></symbol>
+      <symbol id="i-trig" viewBox="0 0 24 24"><path d="M12 3 22.5 21h-21Z"/><circle cx="12" cy="15" r="2" class="solid"/></symbol>
+      <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H5M11 5l-7 7 7 7"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></symbol>
+      <symbol id="i-swap" viewBox="0 0 24 24"><path d="M8 21V4M3.5 8.5 8 4l4.5 4.5M16 3v17M11.5 15.5 16 20l4.5-4.5"/></symbol>
+      <symbol id="i-panel" viewBox="0 0 24 24"><path d="M3 4h18v16H3ZM10 4v16"/></symbol>
+      <!-- filled icons -->
+      <symbol id="i-car" viewBox="0 0 24 24"><path d="M18.9 6a1.5 1.5 0 0 0-1.4-1h-11a1.5 1.5 0 0 0-1.4 1L3 12v8a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1v-1h12v1a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1v-8l-2.1-6ZM6.5 16a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm11 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3ZM5 11l1.5-4.5h11L19 11H5Z"/></symbol>
+      <symbol id="i-bike" viewBox="0 0 24 24"><path d="M15.5 5.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM5 12a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0 8.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Zm5.8-10L13.2 8l.8.8A7 7 0 0 0 19 11V9a5 5 0 0 1-3.6-1.5l-1.9-1.9a2 2 0 0 0-1.4-.6 2 2 0 0 0-1.4.6L7.4 8.9a2 2 0 0 0 0 2.8L10 14v5h2v-6.2l-2.2-2.3ZM19 12a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0 8.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z"/></symbol>
+      <symbol id="i-foot" viewBox="0 0 24 24"><path d="M13.5 5.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM9.8 8.9 7 23h2.1l1.8-8 2.1 2v6h2v-7.5l-2.1-2 .6-3A7.3 7.3 0 0 0 19 13v-2a5 5 0 0 1-4.3-2.4l-1-1.6a2 2 0 0 0-2.5-.8L6 8.3V13h2V9.6l1.8-.7Z"/></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 17.2V20h2.8l8.3-8.3-2.8-2.8L4 17.2Zm15.7-9.5-2.8-2.8 1.4-1.4a1 1 0 0 1 1.4 0l1.4 1.4a1 1 0 0 1 0 1.4l-1.4 1.4Z"/></symbol>
+      <symbol id="i-bin" viewBox="0 0 24 24"><path d="M7 21a2 2 0 0 1-2-2V7H4V5h5V4h6v1h5v2h-1v12a2 2 0 0 1-2 2H7Zm2-4h2V9H9v8Zm4 0h2V9h-2v8Z"/></symbol>
+    </defs>
+  </svg>
 
-  <div class="topbar">
+  <aside id="dock" aria-label="Map tools">
+    <header class="masthead">
+      <svg class="i" aria-hidden="true"><use href="#i-trig"/></svg>
+      <h1>Offline UK Map</h1>
+      <button id="btn-light" title="Change theme (L)" aria-label="Change theme"><svg class="i"><use href="#i-light"/></svg></button>
+      <button id="btn-hide" title="Hide this panel (H)" aria-label="Hide this panel"><svg class="i"><use href="#i-panel"/></svg></button>
+    </header>
+
     <div class="search" role="search">
-      <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 3a7.5 7.5 0 0 1 5.9 12.1l4.8 4.8-1.4 1.4-4.8-4.8A7.5 7.5 0 1 1 10.5 3Zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Z"/></svg>
-      <input id="q" type="search" autocomplete="off" spellcheck="false"
-             placeholder="Search, or try “SW1A 1AA to Bath”"
+      <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
+      <input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="Search, or try “Leeds to York”"
              aria-label="Search places, postcodes, OS grid references, Plus Codes or coordinates, or type a route such as A to B"
              aria-controls="results" aria-expanded="false">
-      <button id="clear" class="icon-btn" title="Clear search" aria-label="Clear search" hidden>
-        <svg viewBox="0 0 24 24"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4Z"/></svg>
-      </button>
-      <button id="btn-directions" class="icon-btn accent" title="Directions (D)" aria-label="Directions">
-        <svg viewBox="0 0 24 24"><path d="M21.7 11.3 12.7 2.3a1 1 0 0 0-1.4 0l-9 9a1 1 0 0 0 0 1.4l9 9a1 1 0 0 0 1.4 0l9-9a1 1 0 0 0 0-1.4ZM14 14.5V12h-4v3H8v-4a1 1 0 0 1 1-1h5V7.5l3.5 3.5-3.5 3.5Z"/></svg>
-      </button>
-      <ul id="results" role="listbox" hidden></ul>
+      <button id="clear" class="icon-btn" title="Clear search" aria-label="Clear search" hidden><svg class="i"><use href="#i-close"/></svg></button>
+      <ul id="results" class="results" role="listbox" hidden></ul>
     </div>
-  </div>
 
-  <section id="dir-panel" class="panel directions" hidden aria-label="Directions">
-    <header class="dir-head">
-      <div class="modes" role="radiogroup" aria-label="Travel mode">
-        <button role="radio" data-mode="car" title="Drive" aria-label="Drive">
-          <svg viewBox="0 0 24 24"><path d="M18.9 6a1.5 1.5 0 0 0-1.4-1h-11a1.5 1.5 0 0 0-1.4 1L3 12v8a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1v-1h12v1a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1v-8l-2.1-6ZM6.5 16a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm11 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3ZM5 11l1.5-4.5h11L19 11H5Z"/></svg>
-        </button>
-        <button role="radio" data-mode="bike" title="Cycle" aria-label="Cycle">
-          <svg viewBox="0 0 24 24"><path d="M15.5 5.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM5 12a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0 8.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Zm5.8-10L13.2 8l.8.8A7 7 0 0 0 19 11V9a5 5 0 0 1-3.6-1.5l-1.9-1.9a2 2 0 0 0-1.4-.6 2 2 0 0 0-1.4.6L7.4 8.9a2 2 0 0 0 0 2.8L10 14v5h2v-6.2l-2.2-2.3ZM19 12a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0 8.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z"/></svg>
-        </button>
-        <button role="radio" data-mode="foot" title="Walk" aria-label="Walk">
-          <svg viewBox="0 0 24 24"><path d="M13.5 5.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM9.8 8.9 7 23h2.1l1.8-8 2.1 2v6h2v-7.5l-2.1-2 .6-3A7.3 7.3 0 0 0 19 13v-2a5 5 0 0 1-4.3-2.4l-1-1.6a2 2 0 0 0-2.5-.8L6 8.3V13h2V9.6l1.8-.7Z"/></svg>
-        </button>
+    <nav class="asks" aria-label="What do you need?">
+      <button id="btn-locate" data-opens="locate" title="Where am I? (W)"><svg class="i"><use href="#i-locate"/></svg><span class="long">Where am I?</span><span class="short">Find me</span></button>
+      <button id="btn-directions" data-opens="dir" title="How do I get there? (D)"><svg class="i"><use href="#i-route"/></svg><span class="long">How do I get there?</span><span class="short">Route</span></button>
+      <button id="btn-near" data-opens="near" title="What’s around here? (R)"><svg class="i"><use href="#i-near"/></svg><span class="long">What’s around here?<small id="near-now" hidden></small></span><span class="short">Nearby</span></button>
+      <button id="btn-reach" data-opens="reach" title="What can I get to? (T)"><svg class="i"><use href="#i-reach"/></svg><span class="long">What can I get to?</span><span class="short">Reach</span></button>
+      <button id="btn-measure" data-opens="measure" title="How far is it? (M)"><svg class="i"><use href="#i-measure"/></svg><span class="long">How far is it?</span><span class="short">Measure</span></button>
+      <button id="btn-saved" data-opens="saved" title="Saved places (S)"><svg class="i"><use href="#i-saved"/></svg><span class="long">Saved places<small id="saved-count" hidden></small></span><span class="short">Saved</span></button>
+    </nav>
+
+    <section id="dir-panel" class="tool" hidden aria-labelledby="dir-title">
+      <header><button class="icon-btn" data-back title="Back (Esc)" aria-label="Back"><svg class="i"><use href="#i-back"/></svg></button><h2 id="dir-title">How do I get there?</h2>
+        <button class="icon-btn" id="dir-reverse" title="Reverse stops" aria-label="Reverse stops"><svg class="i"><use href="#i-swap"/></svg></button></header>
+      <div class="choice" role="radiogroup" aria-label="Travel mode">
+        <button role="radio" data-mode="car"><svg class="f"><use href="#i-car"/></svg>Car</button>
+        <button role="radio" data-mode="bike"><svg class="f"><use href="#i-bike"/></svg>Bike</button>
+        <button role="radio" data-mode="foot"><svg class="f"><use href="#i-foot"/></svg>Foot</button>
       </div>
-      <button class="icon-btn" id="dir-reverse" title="Reverse stops" aria-label="Reverse stops">
-        <svg viewBox="0 0 24 24"><path d="M16 17V10h-2v7h-3l4 4 4-4h-3ZM9 3 5 7h3v7h2V7h3L9 3Z"/></svg>
-      </button>
-      <button class="icon-btn" id="dir-close" title="Close directions (Esc)" aria-label="Close directions">
-        <svg viewBox="0 0 24 24"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4Z"/></svg>
-      </button>
-    </header>
-    <ol id="dir-stops"></ol>
-    <div class="dir-actions">
-      <button id="dir-add" class="link-btn">+ Add stop</button>
-      <span class="hint" id="dir-hint">or click the map to set a stop</span>
-    </div>
-    <div id="dir-summary" aria-live="polite"></div>
-    <ol id="dir-steps"></ol>
-  </section>
-
-  <section id="reach-panel" class="panel directions" hidden aria-label="What can I get to?">
-    <header class="dir-head">
-      <div class="modes" role="radiogroup" aria-label="Travel mode">
-        <button role="radio" data-rmode="foot" title="On foot" aria-label="On foot"><svg viewBox="0 0 24 24"><path d="M13.5 5.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM9.8 8.9 7 23h2.1l1.8-8 2.1 2v6h2v-7.5l-2.1-2 .6-3A7.3 7.3 0 0 0 19 13v-2a5 5 0 0 1-4.3-2.4l-1-1.6a2 2 0 0 0-2.5-.8L6 8.3V13h2V9.6l1.8-.7Z"/></svg></button>
-        <button role="radio" data-rmode="bike" title="By bike" aria-label="By bike"><svg viewBox="0 0 24 24"><path d="M15.5 5.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM5 12a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0 8.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Zm5.8-10L13.2 8l.8.8A7 7 0 0 0 19 11V9a5 5 0 0 1-3.6-1.5l-1.9-1.9a2 2 0 0 0-1.4-.6 2 2 0 0 0-1.4.6L7.4 8.9a2 2 0 0 0 0 2.8L10 14v5h2v-6.2l-2.2-2.3ZM19 12a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0 8.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z"/></svg></button>
-        <button role="radio" data-rmode="car" title="By car" aria-label="By car"><svg viewBox="0 0 24 24"><path d="M18.9 6a1.5 1.5 0 0 0-1.4-1h-11a1.5 1.5 0 0 0-1.4 1L3 12v8a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1v-1h12v1a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1v-8l-2.1-6ZM6.5 16a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm11 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3ZM5 11l1.5-4.5h11L19 11H5Z"/></svg></button>
+      <ol id="dir-stops" class="stops"></ol>
+      <div class="under-stops"><button id="dir-add" class="link-btn">Add a stop</button><span class="hint" id="dir-hint">or click the map to set one</span></div>
+      <div class="scroll">
+        <div id="dir-summary" aria-live="polite"></div>
+        <ol id="dir-steps"></ol>
       </div>
-      <button class="icon-btn" id="reach-close" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 24 24"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4Z"/></svg></button>
-    </header>
-    <div class="reach-from">
-      <input id="reach-q" type="search" autocomplete="off" spellcheck="false" placeholder="Start: search or click the map" aria-label="Starting point">
-      <ul id="reach-results" class="results" role="listbox" hidden></ul>
-    </div>
-    <div class="limits" role="radiogroup" aria-label="Time limit">
-      <button role="radio" data-minutes="15">15 min</button>
-      <button role="radio" data-minutes="30">30 min</button>
-      <button role="radio" data-minutes="60">1 hour</button>
-      <button role="radio" data-minutes="120">2 hours</button>
-    </div>
-    <div id="reach-summary" aria-live="polite"></div>
-    <div id="reach-list"></div>
-  </section>
+    </section>
 
-  <section id="locate-panel" class="panel directions" hidden aria-label="Where am I?">
-    <header class="dir-head">
-      <div class="tabs" role="tablist" aria-label="Where am I?">
+    <section id="near-panel" class="tool" hidden aria-labelledby="near-title">
+      <header><button class="icon-btn" data-back title="Back (Esc)" aria-label="Back"><svg class="i"><use href="#i-back"/></svg></button><h2 id="near-title">What’s around here?</h2></header>
+      <div class="scroll">
+        <div id="key" role="group" aria-label="Show on the map"></div>
+        <p id="key-hint" class="hint" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <section id="reach-panel" class="tool" hidden aria-labelledby="reach-title">
+      <header><button class="icon-btn" data-back title="Back (Esc)" aria-label="Back"><svg class="i"><use href="#i-back"/></svg></button><h2 id="reach-title">What can I get to?</h2></header>
+      <div class="choice" role="radiogroup" aria-label="Travel mode">
+        <button role="radio" data-rmode="foot"><svg class="f"><use href="#i-foot"/></svg>Foot</button>
+        <button role="radio" data-rmode="bike"><svg class="f"><use href="#i-bike"/></svg>Bike</button>
+        <button role="radio" data-rmode="car"><svg class="f"><use href="#i-car"/></svg>Car</button>
+      </div>
+      <div class="field">
+        <input id="reach-q" type="search" autocomplete="off" spellcheck="false" placeholder="Where from?" aria-label="Starting point">
+        <ul id="reach-results" class="results" role="listbox" hidden></ul>
+      </div>
+      <div class="choice" role="radiogroup" aria-label="Time limit">
+        <button role="radio" data-minutes="15">15 min</button>
+        <button role="radio" data-minutes="30">30 min</button>
+        <button role="radio" data-minutes="60">1 hour</button>
+        <button role="radio" data-minutes="120">2 hours</button>
+      </div>
+      <div class="scroll">
+        <div id="reach-summary" aria-live="polite"></div>
+        <div id="reach-list"></div>
+      </div>
+    </section>
+
+    <section id="locate-panel" class="tool" hidden aria-labelledby="locate-title">
+      <header><button class="icon-btn" data-back title="Back (Esc)" aria-label="Back"><svg class="i"><use href="#i-back"/></svg></button><h2 id="locate-title">Where am I?</h2></header>
+      <div class="choice" role="tablist" aria-label="Where am I?">
         <button role="tab" data-ltab="see">What I can see</button>
         <button role="tab" data-ltab="bearings">Compass bearings</button>
       </div>
-      <button class="icon-btn" id="locate-close" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 24 24"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4Z"/></svg></button>
-    </header>
-    <div class="locate-body">
-      <div id="locate-see">
-        <div class="reach-from">
-          <input id="locate-q" type="search" autocomplete="off" spellcheck="false" placeholder="Roughly where? Town, postcode…" aria-label="Roughly where are you?">
-          <ul id="locate-results" class="results" role="listbox" hidden></ul>
+      <div class="scroll">
+        <div id="locate-see">
+          <div class="field">
+            <input id="locate-q" type="search" autocomplete="off" spellcheck="false" placeholder="Roughly where? Town, postcode…" aria-label="Roughly where are you?">
+            <ul id="locate-results" class="results" role="listbox" hidden></ul>
+          </div>
+          <div class="choice" id="locate-radius" role="radiogroup" aria-label="Search within"></div>
+          <ul id="locate-clues" class="clues"></ul>
+          <form id="locate-sign" class="field row">
+            <input id="locate-text" type="text" maxlength="80" autocomplete="off" spellcheck="false" placeholder="On a sign, like A39" aria-label="Name on a sign, or something you can see">
+            <button class="btn">Add</button>
+          </form>
+          <div id="locate-chips" class="chips" role="group" aria-label="Things you can see"></div>
         </div>
-        <div class="limits" id="locate-radius" role="radiogroup" aria-label="Search within"></div>
-        <ul id="locate-clues" class="clues"></ul>
-        <form id="locate-sign" class="sign">
-          <input id="locate-text" type="text" maxlength="80" autocomplete="off" spellcheck="false" placeholder="Name on a sign: A39, Mill Lane…" aria-label="Name on a sign, or something you can see">
-          <button class="btn small">Add</button>
-        </form>
-        <div id="locate-chips" class="chips" role="group" aria-label="Things you can see"></div>
+        <div id="locate-bearings" hidden>
+          <ol id="locate-marks" class="stops"></ol>
+          <div class="under-stops"><button id="locate-add" class="link-btn">Add a landmark</button></div>
+        </div>
+        <div id="locate-result" aria-live="polite"></div>
       </div>
-      <div id="locate-bearings" hidden>
-        <ol id="locate-marks" class="marks"></ol>
-        <div class="marks-add"><button id="locate-add" class="link-btn">+ Add landmark</button></div>
+    </section>
+
+    <section id="measure-panel" class="tool" hidden aria-labelledby="measure-title">
+      <header><button class="icon-btn" data-back title="Back (Esc)" aria-label="Back"><svg class="i"><use href="#i-back"/></svg></button><h2 id="measure-title">How far is it?</h2></header>
+      <div class="figures" aria-live="polite"><strong id="measure-km">0 m</strong><span id="measure-mi">0 yd</span></div>
+      <p class="hint" id="measure-hint">Click the map to add points</p>
+      <div class="row pad">
+        <button id="measure-undo" class="btn">Undo</button>
+        <button id="measure-clear" class="btn">Clear</button>
       </div>
-      <div id="locate-result" aria-live="polite"></div>
-    </div>
-  </section>
+    </section>
 
-  <div class="toolbar" role="toolbar" aria-label="Map tools">
-    <button id="btn-style" class="tool" title="Map style" aria-label="Change map style">
-      <svg viewBox="0 0 24 24"><path d="m12 2 10 5.5-10 5.5L2 7.5 12 2Zm-7.8 9.3L12 15.6l7.8-4.3 2.2 1.2-10 5.5-10-5.5 2.2-1.2Zm0 5L12 20.6l7.8-4.3 2.2 1.2L12 23 2 17.5l2.2-1.2Z"/></svg>
-    </button>
-    <button id="btn-resources" class="tool" title="Resources: water, medical, food… (R)" aria-label="Show resources" aria-haspopup="true" aria-pressed="false">
-      <svg viewBox="0 0 24 24"><path d="M9 3h6a2 2 0 0 1 2 2v2h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h3V5a2 2 0 0 1 2-2Zm0 4h6V5H9v2Zm2 3v3H8v2h3v3h2v-3h3v-2h-3v-3h-2Z"/></svg>
-    </button>
-    <button id="btn-reach" class="tool" title="What can I get to? (T)" aria-label="What can I get to?" aria-pressed="false">
-      <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16Zm-1 3v5.4l4 3.9 1.4-1.4-3.4-3.3V7h-2Z"/></svg>
-    </button>
-    <button id="btn-locate" class="tool" title="Where am I? (W)" aria-label="Where am I?" aria-pressed="false">
-      <svg viewBox="0 0 24 24"><path d="M12 2a8 8 0 0 0-8 8c0 5.5 8 12 8 12s8-6.500 8-12a8 8 0 0 0-8-8Zm1 14h-2v-2h2v2Zm1.600-5.700-.7.7c-.6.6-.9 1-.9 2h-2v-.400c0-.900.400-1.700 1-2.300l.900-.900a1.300 1.300 0 1 0-2.200-.900H8.700a3.300 3.300 0 1 1 5.900 1.800Z"/></svg>
-    </button>
-    <button id="btn-measure" class="tool" title="Measure distance (M)" aria-label="Measure distance" aria-pressed="false">
-      <svg viewBox="0 0 24 24"><path d="M2.6 15.4 15.4 2.6l6 6L8.6 21.4l-6-6Zm2.8 0 3.2 3.2L18.6 8.6l-3.2-3.2-1.4 1.4 1.4 1.4-1 1-1.4-1.4-1.2 1.2 2.1 2.1-1 1-2.1-2.1-1.2 1.2 1.4 1.4-1 1-1.4-1.4-1.2 1.2 2.1 2.1-1 1-2.1-2.1-1.4 1.4Z"/></svg>
-    </button>
-    <button id="btn-saved" class="tool" title="Saved places (S)" aria-label="Saved places" aria-pressed="false">
-      <svg viewBox="0 0 24 24"><path d="m12 2.5 2.9 6 6.6.8-4.9 4.5 1.3 6.5L12 17l-5.9 3.3 1.3-6.5-4.9-4.5 6.6-.8 2.9-6Z"/></svg>
-    </button>
-  </div>
+    <section id="saved-panel" class="tool" hidden aria-labelledby="saved-title">
+      <header><button class="icon-btn" data-back title="Back (Esc)" aria-label="Back"><svg class="i"><use href="#i-back"/></svg></button><h2 id="saved-title">Saved places</h2></header>
+      <div class="scroll">
+        <p id="saved-empty" class="hint">Nothing saved yet. Click anywhere on the map, then Save.</p>
+        <ul id="saved-list"></ul>
+      </div>
+      <div class="row pad"><button id="saved-export" class="btn" title="A GPX file, for a GPS device or another app">Export</button></div>
+    </section>
 
-  <div id="style-menu" class="menu" role="menu" hidden>
-    <button role="menuitemradio" data-flavor="light">Light</button>
-    <button role="menuitemradio" data-flavor="white">White</button>
-    <button role="menuitemradio" data-flavor="grayscale">Greyscale</button>
-    <button role="menuitemradio" data-flavor="dark">Dark</button>
-    <button role="menuitemradio" data-flavor="black">Night</button>
-  </div>
+    <section id="light-panel" class="tool" hidden aria-labelledby="light-title">
+      <header><button class="icon-btn" data-back title="Back (Esc)" aria-label="Back"><svg class="i"><use href="#i-back"/></svg></button><h2 id="light-title">What light are you in?</h2></header>
+      <div class="scroll">
+        <div id="theme-list" role="radiogroup" aria-label="Theme"></div>
+        <h3>Change automatically</h3>
+        <div class="choice" id="theme-auto" role="radiogroup" aria-label="Change theme automatically">
+          <button role="radio" data-auto="off">Never</button>
+          <button role="radio" data-auto="device">With device</button>
+          <button role="radio" data-auto="sun">At sunset</button>
+        </div>
+        <p class="hint" id="theme-says" aria-live="polite"></p>
+        <label class="line">Dim the screen<input id="theme-lum" type="range" min="0" max="75" step="5"></label>
+        <label class="line"><span>Map details<small>Grid lines, scale and grid references</small></span><input id="theme-details" type="checkbox"></label>
+      </div>
+    </section>
 
-  <div id="resource-menu" class="menu resource-menu" role="menu" aria-label="Resources" hidden></div>
-
-  <section id="measure-panel" class="panel measure" hidden aria-live="polite">
-    <div class="measure-total"><span id="measure-km">0 m</span><span id="measure-mi" class="sub">0 mi</span></div>
-    <p class="hint" id="measure-hint">Tap the map to add points</p>
-    <div class="row">
-      <button id="measure-undo" class="btn">Undo</button>
-      <button id="measure-clear" class="btn">Clear</button>
-      <button id="measure-done" class="btn primary">Done</button>
-    </div>
-  </section>
-
-  <aside id="saved-panel" class="panel drawer" hidden aria-label="Saved places">
-    <header>
-      <h2>Saved places</h2>
-      <button class="icon-btn" id="saved-close" aria-label="Close saved places">
-        <svg viewBox="0 0 24 24"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4Z"/></svg>
+    <div id="position">
+      <button id="coords" title="Click to copy">
+        <span id="coords-what">Middle of the map</span>
+        <strong id="coords-main">–</strong>
+        <span id="coords-more"></span>
       </button>
-    </header>
-    <ul id="saved-list"></ul>
-    <p id="saved-empty" class="hint">Nothing saved yet. Tap anywhere on the map, then “Save”.</p>
-    <footer class="row">
-      <button id="saved-export" class="btn">Export GPX</button>
-    </footer>
+      <p id="daylight"></p>
+    </div>
   </aside>
 
-  <div class="coords" id="coords" title="Click to copy">
-    <span id="coords-ll">—</span>
-    <span id="coords-grid" class="grid"></span>
-    <span id="coords-zoom" class="sub"></span>
-  </div>
+  <main id="sheet">
+    <div id="map" role="application" aria-label="Map of the United Kingdom"></div>
+    <canvas id="margin" aria-hidden="true"></canvas>
+    <button id="btn-show" hidden title="Show the tools (H)"><svg class="i"><use href="#i-panel"/></svg>Tools</button>
+    <div id="barscale" title="Each black or white bar round the edge, and each square of the grid"></div>
+    <div id="toast" role="status" aria-live="polite" hidden><span></span><button hidden></button></div>
+  </main>
 
-  <div id="setup" class="setup" hidden>
-    <div class="setup-card">
+  <dialog id="ask" aria-labelledby="ask-title">
+    <form method="dialog">
+      <label id="ask-title" for="ask-input"></label>
+      <input id="ask-input" type="text" autocomplete="off" maxlength="120">
+      <div class="row"><button class="btn primary" value="ok">Save</button><button class="btn" type="button" id="ask-cancel">Cancel</button></div>
+    </form>
+  </dialog>
+
+  <div id="setup" hidden>
+    <div>
       <h1>Almost there</h1>
       <p id="setup-msg">The UK map data hasn’t been downloaded yet.</p>
       <p>While you’re online, run this once in the app folder:</p>
       <pre>npm run setup-data</pre>
-      <p class="hint">After that, the map works with no internet at all.</p>
+      <p>After that, the map works with no internet at all.</p>
     </div>
   </div>
-
-  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   <script type="module" src="app.js"></script>
 </body>

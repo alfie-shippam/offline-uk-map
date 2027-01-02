@@ -101,18 +101,25 @@ export function fromOSGB(easting, northing) {
   return [deg(φw), deg(λw)];
 }
 
-/** WGS84 -> grid reference string like "TQ 30046 80998" (digits: 6, 8 or 10). Null if off-grid. */
-export function gridRef(lat, lon, digits = 10) {
-  const { easting: E, northing: N } = toOSGB(lat, lon);
+/** Two-letter name of the 100 km square containing an easting/northing, e.g. "TQ". Null if off-grid. */
+export function squareLetters(E, N) {
   const e100k = Math.floor(E / 100000), n100k = Math.floor(N / 100000);
   if (e100k < 0 || e100k > 6 || n100k < 0 || n100k > 12) return null;
   let l1 = (19 - n100k) - ((19 - n100k) % 5) + Math.floor((e100k + 10) / 5);
   let l2 = (((19 - n100k) * 5) % 25) + (e100k % 5);
   if (l1 > 7) l1++;
   if (l2 > 7) l2++;
+  return String.fromCharCode(65 + l1, 65 + l2);
+}
+
+/** WGS84 -> grid reference string like "TQ 30046 80998" (digits: 6, 8 or 10). Null if off-grid. */
+export function gridRef(lat, lon, digits = 10) {
+  const { easting: E, northing: N } = toOSGB(lat, lon);
+  const letters = squareLetters(E, N);
+  if (!letters) return null;
   const half = digits / 2;
   const fmt = (v) => String(Math.floor((v % 100000) / 10 ** (5 - half))).padStart(half, '0');
-  return `${String.fromCharCode(65 + l1, 65 + l2)} ${fmt(E)} ${fmt(N)}`;
+  return `${letters} ${fmt(E)} ${fmt(N)}`;
 }
 
 /** Parse "SU 37 15", "NN166712", "TQ3004680998" -> WGS84 [lat, lon] (centre of the square), or null. */
