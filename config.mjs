@@ -21,6 +21,7 @@ export const DATA_DIR = path.resolve(dataDir());
 
 export const MAP_FILE = path.join(DATA_DIR, 'uk.pmtiles');
 export const SEARCH_DB = path.join(DATA_DIR, 'search.db');
+export const RESOURCES_DB = path.join(DATA_DIR, 'resources.db');
 export const ASSETS_DIR = path.join(DATA_DIR, 'assets');
 export const ROUTING_DIR = path.join(DATA_DIR, 'routing');
 export const OSM_DIR = path.join(DATA_DIR, 'osm');

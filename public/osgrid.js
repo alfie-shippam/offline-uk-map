@@ -131,3 +131,10 @@ export function parseGridRef(text) {
   const n = half ? Number(m[3].slice(half)) * unit : 0;
   return fromOSGB(e100k * 100000 + e + unit / 2, n100k * 100000 + n + unit / 2);
 }
+
+// OS National Grid covers Great Britain + Isle of Man; Northern Ireland uses the Irish Grid.
+export function inGB(lat, lon) {
+  if (lat < 49.8 || lat > 61.1 || lon < -8.7 || lon > 2) return false;
+  if (lat > 53.9 && lat < 55.45 && lon < -5.35) return false; // Northern Ireland
+  return true;
+}

@@ -1,8 +1,10 @@
 import * as maplibregl from '/vendor/maplibre-gl/maplibre-gl.mjs';
-import { gridRef } from './osgrid.js';
+import { gridRef, inGB } from './osgrid.js';
+import { buildStyle } from './map-style.js';
 import { parseRouteQuery } from './route-query.js';
+import { CATEGORIES } from './resources.js';
 
-const { pmtiles, basemaps } = window;
+const { pmtiles } = window;
 const $ = (id) => document.getElementById(id);
 const store = {
   get: (k, d) => { try { return JSON.parse(localStorage.getItem(`ukmap.${k}`)) ?? d; } catch { return d; } },
@@ -29,12 +31,6 @@ async function copy(text) {
   catch { toast(text); }
 }
 
-// OS National Grid covers Great Britain + Isle of Man; Northern Ireland uses the Irish Grid.
-function inGB(lat, lon) {
-  if (lat < 49.8 || lat > 61.1 || lon < -8.7 || lon > 2) return false;
-  if (lat > 53.9 && lat < 55.45 && lon < -5.35) return false; // Northern Ireland
-  return true;
-}
 const osRef = (lat, lon, digits = 10) => (inGB(lat, lon) ? gridRef(lat, lon, digits) : null);
 const fmtLL = (lat, lon, dp = 5) => `${lat.toFixed(dp)}, ${lon.toFixed(dp)}`;
 
@@ -57,22 +53,6 @@ const protocol = new pmtiles.Protocol({ metadata: true });
 maplibregl.addProtocol('pmtiles', protocol.tile);
 
 let flavor = store.get('flavor', 'light');
-function buildStyle(f) {
-  const origin = location.origin;
-  return {
-    version: 8,
-    glyphs: `${origin}/assets/fonts/{fontstack}/{range}.pbf`,
-    sprite: `${origin}/assets/sprites/${f}`,
-    sources: {
-      protomaps: {
-        type: 'vector',
-        url: `pmtiles://${origin}/data/uk.pmtiles`,
-        attribution: '© OpenStreetMap contributors · Protomaps · GeoNames',
-      },
-    },
-    layers: basemaps.layers('protomaps', basemaps.namedFlavor(f), { lang: 'en' }),
-  };
-}
 function applyTheme() {
   document.documentElement.dataset.theme = DARK.has(flavor) ? 'dark' : 'light';
   document.querySelectorAll('#style-menu [data-flavor]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.flavor === flavor)));
@@ -158,6 +138,7 @@ function placePopup(lngLat, { title, kind, elevation } = {}) {
       <button class="btn small" data-act="save">Save</button>
       <button class="btn small" data-act="copy">Copy</button>
       <button class="btn small" data-act="measure">Measure</button>
+      <button class="btn small" data-act="reach">Reach from here</button>
     </div>`;
   el.querySelector('[data-act=save]').onclick = () => {
     const name = prompt('Name this place', title || g || fmtLL(lat, lon));
@@ -168,6 +149,7 @@ function placePopup(lngLat, { title, kind, elevation } = {}) {
   el.querySelector('[data-act=copy]').onclick = () => copy(g ? `${g} (${fmtLL(lat, lon)})` : fmtLL(lat, lon));
   el.querySelector('[data-act=measure]').onclick = () => { popup?.remove(); startMeasure(); addMeasurePoint([lon, lat]); };
   const stopLabel = placeLabel(lat, lon, title);
+  el.querySelector('[data-act=reach]').onclick = () => { popup?.remove(); openReach({ label: stopLabel, ll: [lon, lat] }); };
   el.querySelector('[data-act=to]').onclick = () => { popup?.remove(); directionsAt([lon, lat], stopLabel, 'to'); };
   el.querySelector('[data-act=from]').onclick = () => { popup?.remove(); directionsAt([lon, lat], stopLabel, 'from'); };
   el.querySelector('[data-act=add]')?.addEventListener('click', () => { popup?.remove(); directionsAt([lon, lat], stopLabel, 'add'); });
@@ -180,8 +162,17 @@ const prettyKind = (k) => (k ? k.replace(/_/g, ' ').replace(/^./, (c) => c.toUpp
 
 map.on('click', (e) => {
   if (measuring) { addMeasurePoint([e.lngLat.lng, e.lngLat.lat]); return; }
-  const feats = map.queryRenderedFeatures([[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]])
-    .filter((f) => f.properties && (f.properties['name:en'] || f.properties.name));
+  const nearby = map.queryRenderedFeatures([[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]]);
+  const res = nearby.find((f) => f.source === 'resources')?.properties;
+  if (reachState.open && !reachState.ll) {
+    setReachOrigin({ label: placeLabel(e.lngLat.lat, e.lngLat.lng, res?.name), ll: [e.lngLat.lng, e.lngLat.lat] });
+    return;
+  }
+  if (res && !(dir.open && dir.stops.some((s) => !s.ll))) {
+    placePopup({ lat: res.lat, lng: res.lon }, { title: res.name, kind: res.kind });
+    return;
+  }
+  const feats = nearby.filter((f) => f.properties && (f.properties['name:en'] || f.properties.name));
   const rank = (f) => (f.sourceLayer === 'pois' ? 0 : f.sourceLayer === 'places' ? 1 : f.layer.type === 'symbol' ? 2 : 3);
   feats.sort((a, b) => rank(a) - rank(b));
   const f = feats[0];
@@ -343,6 +334,7 @@ function addMeasurePoint(ll) {
 }
 function clearMeasure() { mMarkers.forEach((m) => m.remove()); mMarkers = []; mPoints = []; updateMeasure(); }
 function startMeasure() {
+  closeReach();
   measuring = true;
   popup?.remove();
   $('btn-measure').setAttribute('aria-pressed', 'true');
@@ -515,8 +507,16 @@ function openDirections() {
   document.querySelector('.topbar').hidden = true;
   if (measuring) stopMeasure();
   popup?.remove();
+  // Coming from "What can I get to?": start from the same place, the same way.
+  const fromReach = reachState.open;
+  if (fromReach) {
+    if (reachState.ll && !dir.stops[0].ll) dir.stops[0] = { label: reachState.label, ll: reachState.ll };
+    dir.mode = reachState.mode;
+    closeReach();
+    document.querySelector('.topbar').hidden = true;
+  }
   // A searched place becomes the destination.
-  if (lastResult && !dir.stops.some((s) => s.ll)) {
+  if (lastResult && !fromReach && !dir.stops.some((s) => s.ll)) {
     dir.stops[dir.stops.length - 1] = { label: lastResult.name, ll: [lastResult.lon, lastResult.lat] };
     resultMarker?.remove();
   }
@@ -558,6 +558,9 @@ function drawRoute() {
 }
 map.on('style.load', () => { if (dir.route) drawRoute(); });
 
+/** The printable sheet gets the trip in its address, so it can be bookmarked or reloaded. */
+const sheetLink = (stops) => `sheet.html#${encodeURIComponent(JSON.stringify({ mode: dir.mode, stops: stops.map(({ label, ll }) => ({ label, ll })) }))}`;
+
 async function updateRoute({ fit = false } = {}) {
   const pts = dir.stops.filter((s) => s.ll);
   const summary = $('dir-summary'), steps = $('dir-steps');
@@ -594,7 +597,8 @@ async function updateRoute({ fit = false } = {}) {
   summary.innerHTML = `
     <div class="big">${fmtDuration(body.duration)}<span class="sub">${fmtDist(body.distance)}</span></div>
     <div class="hint">Arrive around ${arrive}${body.mode === 'car' ? ' · typical speeds, no live traffic' : ''}</div>
-    ${body.legs.length > 1 ? `<ul class="legs">${body.legs.map((l, i) => `<li>${letter(usedIdx[i])} → ${letter(usedIdx[i + 1])}: ${fmtDuration(l.duration)} · ${fmtMetric(l.distance)}</li>`).join('')}</ul>` : ''}`;
+    ${body.legs.length > 1 ? `<ul class="legs">${body.legs.map((l, i) => `<li>${letter(usedIdx[i])} → ${letter(usedIdx[i + 1])}: ${fmtDuration(l.duration)} · ${fmtMetric(l.distance)}</li>`).join('')}</ul>` : ''}
+    <a class="btn small" target="_blank" href="${esc(sheetLink(pts))}" title="Printable route, grid references, bearings, backup route and key places">Grab sheet</a>`;
   steps.innerHTML = '';
   for (const st of body.steps) {
     const li = document.createElement('li');
@@ -645,6 +649,227 @@ function directionsAt(ll, label, which) {
   updateRoute();
 }
 
+// ---------- resources: water, medical, food, fuel, shelter, tools ----------
+const catById = new Map(CATEGORIES.map((c) => [c.id, c]));
+const badge = (c) => `<span class="badge" style="--c:${c.color}" aria-hidden="true">${c.letter}</span>`;
+const shownCats = new Set(store.get('resources', []).filter((id) => catById.has(id)));
+const resourceData = { type: 'FeatureCollection', features: [] };
+let resourceSeq = 0;
+const NO_RESOURCES = 'Not set up yet. In the app folder run: npm run setup-data -- --only=resources (no internet needed).';
+
+function drawResources() {
+  try {
+    if (map.getSource('resources')) { map.getSource('resources').setData(resourceData); return; }
+    map.addSource('resources', { type: 'geojson', data: resourceData });
+    map.addLayer({ id: 'resources-dot', type: 'circle', source: 'resources', paint: {
+      'circle-color': ['get', 'color'],
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 7, 3.5, 12, 6, 15, 10],
+      'circle-stroke-color': '#fff',
+      'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 7, 0.5, 13, 1.5],
+    } });
+    map.addLayer({ id: 'resources-letter', type: 'symbol', source: 'resources', minzoom: 12.5,
+      layout: { 'text-field': ['get', 'letter'], 'text-font': ['Noto Sans Medium'], 'text-size': ['interpolate', ['linear'], ['zoom'], 12.5, 8, 15, 12], 'text-allow-overlap': true, 'text-ignore-placement': true },
+      paint: { 'text-color': '#fff' } });
+  } catch { /* style still loading — redrawn on style.load */ }
+}
+
+async function updateResources() {
+  const mine = ++resourceSeq;
+  const hint = $('resource-menu').querySelector('.hint');
+  let body = { items: [], tooMany: [] };
+  if (shownCats.size) {
+    const b = map.getBounds();
+    const bbox = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map((v) => v.toFixed(5)).join(',');
+    try {
+      const res = await fetch(`/api/resources?cats=${[...shownCats].join(',')}&bbox=${bbox}`);
+      body = await res.json();
+      if (!res.ok) body = { items: [], tooMany: [], error: res.status === 503 ? NO_RESOURCES : body.error };
+    } catch { body.error = 'Could not reach the map server.'; }
+    if (mine !== resourceSeq) return;
+  }
+  resourceData.features = body.items.map((r) => {
+    const c = catById.get(r.cat);
+    return { type: 'Feature', geometry: { type: 'Point', coordinates: [r.lon, r.lat] }, properties: { ...r, color: c.color, letter: c.letter } };
+  });
+  drawResources();
+  const hidden = body.tooMany.map((id) => catById.get(id).label.toLowerCase());
+  const msg = body.error || (hidden.length ? `Zoom in to see ${hidden.join(', ')}` : '');
+  if (msg && msg !== hint.textContent) toast(msg);
+  hint.textContent = msg;
+  hint.hidden = !msg;
+}
+
+function renderResourceMenu() {
+  $('resource-menu').querySelectorAll('[data-cat]').forEach((b) => b.setAttribute('aria-checked', String(shownCats.has(b.dataset.cat))));
+  $('btn-resources').setAttribute('aria-pressed', String(shownCats.size > 0));
+}
+$('resource-menu').innerHTML = `${CATEGORIES.map((c) => `<button role="menuitemcheckbox" data-cat="${c.id}">${badge(c)}${c.label}</button>`).join('')}<p class="hint" hidden></p>`;
+$('resource-menu').addEventListener('click', (e) => {
+  const id = e.target.closest('[data-cat]')?.dataset.cat;
+  if (!id) return;
+  if (!shownCats.delete(id)) shownCats.add(id);
+  store.set('resources', [...shownCats]);
+  renderResourceMenu();
+  updateResources();
+});
+const toggleResourceMenu = (show = $('resource-menu').hidden) => { $('resource-menu').hidden = !show; if (show) $('style-menu').hidden = true; };
+$('btn-resources').addEventListener('click', () => toggleResourceMenu());
+document.addEventListener('click', (e) => { if (!e.target.closest('#resource-menu, #btn-resources')) toggleResourceMenu(false); });
+renderResourceMenu();
+map.on('moveend', () => { if (shownCats.size) updateResources(); });
+
+// ---------- what can I get to? ----------
+const REACH_COLOR = '#7048e8'; // not blue or green, so rivers and woods still show through
+const reachState = { open: false, mode: store.get('reachMode', 'foot'), minutes: store.get('reachMinutes', 60), label: '', ll: null, result: null, marker: null, seq: 0 };
+const fmtLimit = (m) => (m < 60 ? `${m} min` : m === 60 ? '1 hour' : `${m / 60} hours`);
+
+function drawReach() {
+  const areas = reachState.result?.areas || [];
+  const data = { type: 'FeatureCollection', features: areas.map((a) => ({ type: 'Feature', geometry: { type: 'MultiPolygon', coordinates: a.coordinates }, properties: { minutes: a.minutes } })) };
+  try {
+    if (!map.getSource('reach')) {
+      map.addSource('reach', { type: 'geojson', data });
+      // Under the labels, so place names stay readable.
+      const before = map.getStyle().layers.find((l) => l.type === 'symbol')?.id;
+      map.addLayer({ id: 'reach-fill', type: 'fill', source: 'reach', paint: { 'fill-color': REACH_COLOR, 'fill-opacity': DARK.has(flavor) ? 0.1 : 0.17, 'fill-antialias': false } }, before);
+      map.addLayer({ id: 'reach-line', type: 'line', source: 'reach', paint: { 'line-color': REACH_COLOR, 'line-width': 1.5, 'line-opacity': 0.8 } }, before);
+    } else map.getSource('reach').setData(data);
+  } catch { /* style still loading — redrawn on style.load */ }
+}
+map.on('style.load', () => {
+  if (reachState.result) drawReach();
+  if (shownCats.size) updateResources();
+});
+
+function renderReachControls() {
+  document.querySelectorAll('[data-rmode]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.rmode === reachState.mode)));
+  document.querySelectorAll('[data-minutes]').forEach((b) => b.setAttribute('aria-checked', String(+b.dataset.minutes === reachState.minutes)));
+}
+
+function renderReachList() {
+  const box = $('reach-list');
+  box.innerHTML = '';
+  const r = reachState.result;
+  if (!r) return;
+  if (!r.categories) { box.innerHTML = `<p class="hint">${esc(NO_RESOURCES)}</p>`; return; }
+  for (const { id, count, nearest } of r.categories) {
+    const c = catById.get(id), first = nearest[0];
+    const el = document.createElement('details');
+    el.innerHTML = `
+      <summary>${badge(c)}<span class="what"><strong>${c.label}</strong> <span class="sub">${count.toLocaleString()}</span>
+        <span class="near">${first ? esc(first.name) : 'None found in this area'}</span></span>
+        ${first ? `<span class="d">${fmtDuration(first.seconds)}</span>` : ''}</summary>
+      <ul>${nearest.map((p, i) => `<li><button data-i="${i}"><span>${esc(p.name)}${p.name !== p.kind ? `<small>${esc(p.kind)}</small>` : ''}</span><span class="d">${fmtDuration(p.seconds)}</span></button></li>`).join('')}</ul>`;
+    el.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-i]');
+      if (!b) return;
+      const p = nearest[+b.dataset.i];
+      // Keep the place and its popup clear of the panel.
+      const wide = innerWidth > 600, panel = $('reach-panel');
+      map.flyTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 15), offset: wide ? [panel.offsetWidth / 2, 80] : [0, panel.offsetHeight / 2 + 60] });
+      placePopup({ lng: p.lon, lat: p.lat }, { title: p.name, kind: `${p.kind} · about ${fmtDuration(p.seconds)} away` });
+    });
+    box.appendChild(el);
+  }
+}
+
+async function updateReach({ fit = false } = {}) {
+  const mine = ++reachState.seq;
+  const summary = $('reach-summary');
+  if (!reachState.ll) {
+    reachState.result = null;
+    drawReach(); renderReachList();
+    summary.textContent = 'Pick a starting point to see how far you can get and what’s there.';
+    return;
+  }
+  summary.textContent = 'Working it out…';
+  let res, body;
+  try {
+    res = await fetch(`/api/reach?mode=${reachState.mode}&minutes=${reachState.minutes}&point=${reachState.ll.map((v) => v.toFixed(6)).join(',')}`);
+    body = await res.json();
+  } catch { body = { error: 'Could not reach the map server — is it still running?' }; }
+  if (mine !== reachState.seq) return;
+  reachState.result = res?.ok ? body : null;
+  drawReach();
+  renderReachList();
+  if (!res?.ok) { summary.innerHTML = `<span class="error">${esc(body.error || 'Something went wrong')}</span>`; return; }
+  const shades = body.areas.map((a) => fmtLimit(a.minutes)).reverse();
+  summary.textContent = `Shaded from dark to light: ${shades.join(', ')}. ${reachState.mode === 'car' ? 'Typical speeds, no live traffic. ' : ''}Map data may be out of date, so places may have closed.`;
+  if (fit) {
+    const b = new maplibregl.LngLatBounds();
+    body.areas[0].coordinates.forEach((poly) => poly[0].forEach((c) => b.extend(c)));
+    if (b.isEmpty()) return;
+    const wide = innerWidth > 600, panel = $('reach-panel');
+    map.fitBounds(b, { padding: { top: wide ? 40 : panel.offsetHeight + 20, bottom: 50, left: wide ? panel.offsetWidth + 40 : 20, right: 70 }, maxZoom: 16 });
+  }
+}
+
+function setReachOrigin({ label, ll }, opts = { fit: true }) {
+  Object.assign(reachState, { label, ll });
+  $('reach-q').value = label;
+  reachState.marker?.remove();
+  const el = document.createElement('div');
+  el.className = 'stop-pin first';
+  el.title = `Start: ${label} — drag to move`;
+  const mk = new maplibregl.Marker({ element: el, draggable: true }).setLngLat(ll).addTo(map);
+  mk.on('dragend', () => { const p = mk.getLngLat(); setReachOrigin({ label: placeLabel(p.lat, p.lng), ll: [p.lng, p.lat] }, {}); });
+  el.addEventListener('click', (e) => e.stopPropagation());
+  reachState.marker = mk;
+  updateReach(opts);
+}
+
+function openReach(origin) {
+  if (!reachState.open) {
+    if (dir.open) closeDirections();
+    if (measuring) stopMeasure();
+    popup?.remove();
+    reachState.open = true;
+    $('reach-panel').hidden = false;
+    document.querySelector('.topbar').hidden = true;
+    $('btn-reach').setAttribute('aria-pressed', 'true');
+    renderReachControls();
+  }
+  // Start from the place given, or the one searched for, or the last one used here.
+  origin ??= lastResult ? { label: lastResult.name, ll: [lastResult.lon, lastResult.lat] } : reachState.ll && { label: reachState.label, ll: reachState.ll };
+  if (origin) setReachOrigin(origin);
+  else { updateReach(); $('reach-q').focus(); }
+}
+
+function closeReach() {
+  if (!reachState.open) return;
+  reachState.open = false;
+  reachState.seq++;
+  reachState.result = null;
+  reachState.marker?.remove();
+  $('reach-panel').hidden = true;
+  document.querySelector('.topbar').hidden = false;
+  $('btn-reach').setAttribute('aria-pressed', 'false');
+  drawReach();
+  renderReachList();
+}
+
+suggest($('reach-q'), $('reach-results'), (r) => setReachOrigin({ label: r.name, ll: [r.lon, r.lat] }));
+$('reach-q').addEventListener('input', () => {
+  if ($('reach-q').value) return;
+  reachState.ll = null; reachState.label = '';
+  reachState.marker?.remove();
+  updateReach();
+});
+$('btn-reach').addEventListener('click', () => (reachState.open ? closeReach() : openReach()));
+$('reach-close').addEventListener('click', closeReach);
+document.querySelectorAll('[data-rmode]').forEach((b) => b.addEventListener('click', () => {
+  reachState.mode = b.dataset.rmode;
+  store.set('reachMode', reachState.mode);
+  renderReachControls();
+  updateReach({ fit: true });
+}));
+document.querySelectorAll('[data-minutes]').forEach((b) => b.addEventListener('click', () => {
+  reachState.minutes = +b.dataset.minutes;
+  store.set('reachMinutes', reachState.minutes);
+  renderReachControls();
+  updateReach({ fit: true });
+}));
+
 // ---------- typed routes: "SW1A 1AA to BA1 1AA", "walk from X to Y via Z" ----------
 const MODE_NAME = { car: 'Driving', bike: 'Cycling', foot: 'Walking' };
 
@@ -693,5 +918,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'm' || e.key === 'M') measuring ? stopMeasure() : startMeasure();
   else if (e.key === 's' || e.key === 'S') toggleSaved();
   else if (e.key === 'd' || e.key === 'D') dir.open ? closeDirections() : openDirections();
-  else if (e.key === 'Escape') { popup?.remove(); if (measuring) stopMeasure(); else if (dir.open) closeDirections(); toggleSaved(false); $('style-menu').hidden = true; }
+  else if (e.key === 'r' || e.key === 'R') toggleResourceMenu();
+  else if (e.key === 't' || e.key === 'T') { e.preventDefault(); reachState.open ? closeReach() : openReach(); }
+  else if (e.key === 'Escape') { popup?.remove(); toggleResourceMenu(false); if (measuring) stopMeasure(); else if (dir.open) closeDirections(); else if (reachState.open) closeReach(); toggleSaved(false); $('style-menu').hidden = true; }
 });

@@ -1,8 +1,12 @@
 // Runs route finding off the main server thread, so searches and map tiles stay responsive.
 import { parentPort, workerData } from 'node:worker_threads';
 import { loadGraph, Router } from './router.mjs';
+import { reach } from './reach.mjs';
+import { sheet } from './sheet.mjs';
+import { ResourceIndex } from './resource-index.mjs';
 
-let router = null;
+let router = null, resources = null;
+const index = () => (resources ??= ResourceIndex.open(workerData.resourcesDb));
 try {
   const t = Date.now();
   router = new Router(loadGraph(workerData.dir));
@@ -11,9 +15,15 @@ try {
   parentPort.postMessage({ ready: false, error: err.message });
 }
 
-parentPort.on('message', ({ id, points, mode }) => {
+const tasks = {
+  route: ({ points, mode }) => router.route(points, mode),
+  reach: (args) => reach(router, index(), args),
+  sheet: (args) => sheet(router, index(), args),
+};
+
+parentPort.on('message', ({ id, task, args }) => {
   try {
-    parentPort.postMessage({ id, result: router.route(points, mode) });
+    parentPort.postMessage({ id, result: tasks[task](args) });
   } catch (err) {
     parentPort.postMessage({ id, error: err.message, status: err.status || 500 });
   }
