@@ -1,9 +1,10 @@
-/* Printable grab sheet: black on white, readable from any printer. */
+/* Printable grab sheet: black on white, readable from any printer. On screen the surround follows the
+   theme, and at night the page itself is shown dark; it always prints black on white. */
 @page { size: A4; margin: 11mm 12mm; }
 * { box-sizing: border-box; }
-body { margin: 0; background: #e6e7e5; color: #000; font: 10pt/1.35 system-ui, "Segoe UI", Roboto, Arial, sans-serif; }
-.bar { position: sticky; top: 0; z-index: 2; display: flex; gap: 14px; align-items: center; padding: 10px 16px; background: #1f6f5c; color: #fff; }
-.bar button { font: inherit; font-weight: 700; padding: 8px 20px; border: 0; border-radius: 8px; background: #fff; color: #124a3d; cursor: pointer; }
+body { --bar: #fff; --on-bar: #1d2326; --mark: #b0005e; --on-mark: #fff; margin: 0; background: #e9ecea; color: #000; font: 10pt/1.35 system-ui, "Segoe UI", Roboto, Arial, sans-serif; }
+.bar { position: sticky; top: 0; z-index: 2; display: flex; gap: 14px; align-items: center; min-height: 56px; padding: 8px 16px; background: var(--bar); color: var(--on-bar); font: 16px/1.3 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
+.bar button { font: inherit; font-weight: 600; padding: 9px 20px; border: 0; border-radius: 10px; background: var(--mark); color: var(--on-mark); cursor: pointer; }
 .bar button:disabled { opacity: .5; cursor: default; }
 main { max-width: 210mm; margin: 16px auto; padding: 11mm 12mm; background: #fff; }
 main:empty { display: none; }
@@ -27,6 +28,18 @@ td { border-bottom: 1px solid #999; padding: 1mm 1.5mm; vertical-align: top; }
 td.ref { font-weight: 600; }
 tr.arrive td { font-weight: 700; border-bottom: 1.5px solid #000; }
 .error { color: #a00; font-weight: 700; }
+@media screen {
+  [data-theme="sunlight"] body { --on-bar: #000; --mark: #a80050; background: #ececec; }
+  [data-theme="dusk"] body { --bar: #1d2327; --on-bar: #e6eaec; --mark: #ff8fc0; --on-mark: #33001a; background: #2a3137; }
+  [data-theme="blackout"] body { --bar: #000; --on-bar: #b4b4b4; --mark: #cf5f92; --on-mark: #000; background: #131313; }
+  [data-theme="red"] body { --bar: #000; --on-bar: #f00; --mark: #f00; --on-mark: #000; background: #200; }
+  :is([data-theme="dusk"], [data-theme="blackout"], [data-theme="red"]) { color-scheme: dark; }
+  [data-theme="red"] { scrollbar-color: #a00000 #000; } /* the overlay below can't cover the window's scrollbar */
+  :is([data-theme="dusk"], [data-theme="blackout"], [data-theme="red"]) main { filter: invert(1) brightness(.85); }
+  /* The app's dimmer, and in red light its filter that lets nothing but red through. */
+  body::after { content: ""; position: fixed; inset: 0; z-index: 99; pointer-events: none; background: rgb(0 0 0 / calc(1 - var(--lum, 1))); }
+  [data-theme="red"] body::after { background: rgb(calc(255 * var(--lum, 1)) 0 0); mix-blend-mode: multiply; }
+}
 @media (max-width: 700px) { main { margin: 0; padding: 12px; overflow-x: auto; } }
 @media print {
   body { background: #fff; }

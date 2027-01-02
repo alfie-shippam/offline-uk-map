@@ -1,9 +1,14 @@
 import * as maplibregl from '/vendor/maplibre-gl/maplibre-gl.mjs';
 import { gridRef, inGB } from './osgrid.js';
-import { buildStyle } from './map-style.js';
+import { plusCode } from './plus-code.js';
+import { buildStyle, tintedIcons } from './map-style.js';
 import { parseRouteQuery } from './route-query.js';
 import { CATEGORIES } from './resources.js';
 import { createLocate } from './locate.js';
+import { THEMES, createThemes, css } from './themes.js';
+import { addGrid, createMargin } from './grid.js';
+import { markSvg, markEl } from './marks.js';
+import { daylight, arrivalLight } from './sun.js';
 
 const { pmtiles } = window;
 const $ = (id) => document.getElementById(id);
@@ -15,17 +20,30 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 
 const UK_BOUNDS = [[-14, 47.5], [7, 62.5]];
 const DEFAULT_VIEW = { center: [-3.2, 54.7], zoom: 5 };
-const DARK = new Set(['dark', 'black']);
 
 // ---------- helpers ----------
 let toastTimer;
-function toast(msg) {
-  const t = $('toast');
-  t.textContent = msg;
+function toast(msg, action) {
+  const t = $('toast'), b = t.querySelector('button');
+  t.querySelector('span').textContent = msg;
+  b.hidden = !action;
+  if (action) { b.textContent = action.label; b.onclick = () => { t.hidden = true; action.run(); }; }
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
+  toastTimer = setTimeout(() => { t.hidden = true; }, action ? 7000 : 2600);
 }
+
+/** Asks for a name. In the page rather than a browser prompt, which would be bright white at night. */
+function askName(title, value) {
+  const d = $('ask'), input = $('ask-input');
+  $('ask-title').textContent = title;
+  input.value = value;
+  d.returnValue = '';
+  d.showModal();
+  input.select();
+  return new Promise((resolve) => d.addEventListener('close', () => resolve(d.returnValue === 'ok' ? input.value.trim() : null), { once: true }));
+}
+$('ask-cancel').addEventListener('click', () => $('ask').close());
 
 async function copy(text) {
   try { await navigator.clipboard.writeText(text); toast('Copied'); }
@@ -53,17 +71,52 @@ if (!status.map || !status.assets) {
 const protocol = new pmtiles.Protocol({ metadata: true });
 maplibregl.addProtocol('pmtiles', protocol.tile);
 
-let flavor = store.get('flavor', 'light');
-function applyTheme() {
-  document.documentElement.dataset.theme = DARK.has(flavor) ? 'dark' : 'light';
-  document.querySelectorAll('#style-menu [data-flavor]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.flavor === flavor)));
+maplibregl.addProtocol('icons', tintedIcons);
+
+// ---------- panels: one at a time, beside the map rather than over it ----------
+const PANELS = ['dir', 'reach', 'locate', 'measure', 'near', 'saved', 'light'];
+const SIDE_PANELS = ['near', 'saved', 'light']; // open on top of a tool without closing it
+const view = () => document.body.dataset.view;
+function show(name) {
+  const before = view(), hadFocus = document.activeElement?.closest('.tool');
+  document.body.dataset.view = name;
+  for (const p of PANELS) $(`${p}-panel`).hidden = p !== name;
+  document.querySelectorAll('[data-opens]').forEach((b) => b.setAttribute('aria-current', String(b.dataset.opens === name)));
+  if (name !== 'home') setDock(true);
+  else if (hadFocus) document.querySelector(`[data-opens="${before}"]`)?.focus({ preventScroll: true });
+  map.resize(); // now, so that fitting a route uses the new size
 }
-applyTheme();
+/** Shows whichever tool is in use. */
+const showTool = () => show(dir.open ? 'dir' : reachState.open ? 'reach' : locate.isOpen() ? 'locate' : measuring ? 'measure' : 'home');
+function closeTool() {
+  popup?.remove();
+  if (SIDE_PANELS.includes(view())) showTool();
+  else if (measuring) stopMeasure();
+  else if (dir.open) closeDirections();
+  else if (reachState.open) closeReach();
+  else locate.close();
+}
+function setDock(on) {
+  document.body.dataset.dock = on ? 'shown' : 'hidden';
+  $('btn-show').hidden = on;
+  map.resize();
+}
+$('btn-hide').addEventListener('click', () => setDock(false));
+$('btn-show').addEventListener('click', () => setDock(true));
+document.querySelectorAll('[data-back]').forEach((b) => b.addEventListener('click', closeTool));
+const toggleSide = (name) => (view() === name ? showTool() : show(name));
+for (const p of SIDE_PANELS) $(`btn-${p}`).addEventListener('click', () => toggleSide(p));
+
+const themes = createThemes({
+  save: (st) => store.set('theme', st),
+  place: () => { const c = map.getCenter(); return [c.lat, c.lng]; },
+  onChange: () => { recolour(); renderLight(); },
+});
 
 const saved = store.get('view', null);
 const map = new maplibregl.Map({
   container: 'map',
-  style: buildStyle(flavor),
+  style: buildStyle(themes.current()),
   center: saved?.center ?? DEFAULT_VIEW.center,
   zoom: saved?.zoom ?? DEFAULT_VIEW.zoom,
   bearing: saved?.bearing ?? 0,
@@ -83,13 +136,49 @@ const geolocate = new maplibregl.GeolocateControl({
   showAccuracyCircle: true,
 });
 map.addControl(geolocate, 'top-right');
+map.addControl(new maplibregl.ScaleControl({ maxWidth: 90 }), 'bottom-left');
+// The compass only matters once the map has been turned or tilted.
+const showTurned = () => $('map').classList.toggle('turned', Math.abs(map.getBearing()) > 0.5 || map.getPitch() > 0.5);
+map.on('rotate', showTurned);
+map.on('pitch', showTurned);
+showTurned();
+// The credits fold away to a small © after a few seconds.
+map.once('load', () => setTimeout(() => {
+  const credits = document.querySelector('.maplibregl-ctrl-attrib');
+  credits?.classList.remove('maplibregl-compact-show');
+  credits?.removeAttribute('open');
+}, 6000));
 let myPosition = null; // last GPS fix, used for "from here" in typed routes
 geolocate.on('geolocate', (p) => { myPosition = [p.coords.longitude, p.coords.latitude]; });
 geolocate.on('error', (e) => {
   toast(e.code === 1 ? 'Location permission denied' : 'Location unavailable — this device needs GPS (Wi-Fi positioning needs internet)');
 });
-map.addControl(new maplibregl.ScaleControl({ unit: 'metric', maxWidth: 110 }), 'bottom-left');
-map.addControl(new maplibregl.ScaleControl({ unit: 'imperial', maxWidth: 110 }), 'bottom-left');
+
+// ---------- drawing on the map, in the theme's colours ----------
+const overlays = new Map(); // layer id -> function giving its paint in the current theme
+function addOverlay(layer, paint, before) {
+  overlays.set(layer.id, paint);
+  map.addLayer({ ...layer, paint: paint() }, before);
+}
+/** Repaints the map in place, so changing theme never blanks it or loses what is drawn on it. */
+function recolour() {
+  if (!map.isStyleLoaded() && !map.getLayer('grid-100')) { map.once('style.load', recolour); return; }
+  const next = buildStyle(themes.current());
+  const paint = (id, props) => { for (const [k, v] of Object.entries(props)) map.setPaintProperty(id, k, v); };
+  for (const l of next.layers) if (l.paint) paint(l.id, l.paint);
+  for (const [id, get] of overlays) if (map.getLayer(id)) paint(id, get());
+  if (map.getStyle().sprite !== next.sprite) map.setSprite(next.sprite);
+  if (map.getLayer('resources-dot')) { drawResourceIcons(); map.setLayoutProperty('resources-dot', 'icon-size', resourceSize()); }
+  margin.redraw();
+}
+
+let readout = null;
+const margin = createMargin({
+  canvas: $('margin'), map, css, pointer: () => readout && [readout.lon, readout.lat],
+  onScale: (metres, name) => { $('barscale').textContent = `${name} (${metres < 1000 ? `${Math.round(metres * 1.0936)} yd` : `${+(metres / 1609.344).toFixed(1)} mi`})`; },
+});
+let grid = null;
+map.on('style.load', () => { grid = addGrid({ map, addLayer: addOverlay, css, visible: () => themes.state.details }); margin.redraw(); });
 
 map.on('moveend', () => {
   const c = map.getCenter();
@@ -98,56 +187,72 @@ map.on('moveend', () => {
 
 // ---------- coordinates readout ----------
 const touch = matchMedia('(pointer: coarse)').matches;
-let readout = null;
-function showCoords(lat, lon) {
+function showCoords(lat, lon, what) {
   readout = { lat, lon };
-  $('coords-ll').textContent = fmtLL(lat, lon);
-  $('coords-grid').textContent = osRef(lat, lon, 8) || '';
-  $('coords-zoom').textContent = `z${map.getZoom().toFixed(1)}`;
+  const g = osRef(lat, lon, 8);
+  $('coords-what').textContent = what;
+  $('coords-main').textContent = g || fmtLL(lat, lon, 4);
+  $('coords-more').textContent = g ? fmtLL(lat, lon) : 'Outside the National Grid';
+  margin.redraw();
 }
-const showCentre = () => { const c = map.getCenter(); showCoords(c.lat, c.lng); };
+const showCentre = () => { const c = map.getCenter(); showCoords(c.lat, c.lng, 'Middle of the map'); };
 map.on('load', showCentre);
 map.on(touch ? 'move' : 'moveend', showCentre);
-if (!touch) map.on('mousemove', (e) => showCoords(e.lngLat.lat, e.lngLat.lng));
+if (!touch) map.on('mousemove', (e) => showCoords(e.lngLat.lat, e.lngLat.lng, 'Under the pointer'));
 $('coords').addEventListener('click', () => {
   if (!readout) return;
   const g = osRef(readout.lat, readout.lon, 10);
   copy(g ? `${g} (${fmtLL(readout.lat, readout.lon)})` : fmtLL(readout.lat, readout.lon));
 });
 
+function showDaylight() {
+  const c = map.getCenter();
+  $('daylight').textContent = daylight(new Date(), c.lat, c.lng).text;
+}
+map.on('moveend', showDaylight);
+map.on('load', showDaylight);
+setInterval(showDaylight, 30000);
+
 // ---------- popups ----------
 let popup = null;
 function placePopup(lngLat, { title, kind, elevation } = {}) {
   const { lat, lng: lon } = lngLat;
-  const g = osRef(lat, lon, 10);
+  const g = osRef(lat, lon, 10), plus = plusCode(lat, lon);
   const el = document.createElement('div');
   el.className = 'pop';
+  const about = [kind, elevation != null && `${Math.round(elevation)} m (${Math.round(elevation * 3.28084)} ft)`].filter(Boolean).join(' · ');
+  const canAdd = dir.open && dir.stops.every((s) => s.ll);
   el.innerHTML = `
     <h3>${esc(title || 'Dropped pin')}</h3>
-    ${kind ? `<div class="kind">${esc(kind)}</div>` : '<div class="kind"></div>'}
-    <dl>
-      <dt>Lat, lon</dt><dd>${fmtLL(lat, lon)}</dd>
-      ${g ? `<dt>Grid ref</dt><dd>${g}</dd>` : ''}
-      ${elevation != null ? `<dt>Height</dt><dd>${Math.round(elevation)} m (${Math.round(elevation * 3.28084)} ft)</dd>` : ''}
-    </dl>
-    <div class="row">
-      <button class="btn small primary" data-act="to">Directions to here</button>
-      <button class="btn small" data-act="from">From here</button>
-      ${dir.open && dir.stops.every((s) => s.ll) ? '<button class="btn small" data-act="add">Add as stop</button>' : ''}
+    ${about ? `<p>${esc(about)}</p>` : ''}
+    <p class="ref">${g || fmtLL(lat, lon)}</p>
+    <div class="acts">
+      <button class="btn primary" data-act="to">Directions</button>
+      ${canAdd ? '<button class="btn" data-act="add">Add stop</button>' : '<button class="btn" data-act="save">Save</button>'}
+      <button class="btn" data-act="more" aria-expanded="false">More</button>
     </div>
-    <div class="row" style="margin-top:6px">
-      <button class="btn small" data-act="save">Save</button>
-      <button class="btn small" data-act="copy">Copy</button>
-      <button class="btn small" data-act="measure">Measure</button>
-      <button class="btn small" data-act="reach">Reach from here</button>
+    <div class="more" hidden>
+      ${canAdd ? '<button data-act="save">Save</button>' : ''}
+      <button data-act="from">Directions from here</button>
+      <button data-act="reach">What can I get to from here?</button>
+      <button data-act="measure">Measure from here</button>
+      <button data-act="copy">Copy location</button>
+      <dl>
+        ${g ? `<dt>Lat, lon</dt><dd>${fmtLL(lat, lon)}</dd>` : ''}
+        <dt>Plus Code</dt><dd>${plus}</dd>
+      </dl>
     </div>`;
-  el.querySelector('[data-act=save]').onclick = () => {
-    const name = prompt('Name this place', title || g || fmtLL(lat, lon));
+  const moreBtn = el.querySelector('[data-act=more]'), more = el.querySelector('.more');
+  const showMore = (on) => { more.hidden = !on; moreBtn.setAttribute('aria-expanded', String(on)); };
+  showMore(themes.state.details);
+  moreBtn.onclick = () => { showMore(more.hidden); bringIntoView(popup); };
+  el.querySelector('[data-act=save]').onclick = async () => {
+    const name = await askName('Name this place', title || g || fmtLL(lat, lon));
     if (name === null) return;
-    addSaved({ name: name.trim() || 'Saved place', lat, lon });
+    addSaved({ name: name || 'Saved place', lat, lon });
     popup?.remove();
   };
-  el.querySelector('[data-act=copy]').onclick = () => copy(g ? `${g} (${fmtLL(lat, lon)})` : fmtLL(lat, lon));
+  el.querySelector('[data-act=copy]').onclick = () => copy(`${g ? `${g} (${fmtLL(lat, lon)})` : fmtLL(lat, lon)}, Plus Code ${plus}`);
   el.querySelector('[data-act=measure]').onclick = () => { popup?.remove(); startMeasure(); addMeasurePoint([lon, lat]); };
   const stopLabel = placeLabel(lat, lon, title);
   el.querySelector('[data-act=reach]').onclick = () => { popup?.remove(); openReach({ label: stopLabel, ll: [lon, lat] }); };
@@ -155,11 +260,26 @@ function placePopup(lngLat, { title, kind, elevation } = {}) {
   el.querySelector('[data-act=from]').onclick = () => { popup?.remove(); directionsAt([lon, lat], stopLabel, 'from'); };
   el.querySelector('[data-act=add]')?.addEventListener('click', () => { popup?.remove(); directionsAt([lon, lat], stopLabel, 'add'); });
   popup?.remove();
-  popup = new maplibregl.Popup({ maxWidth: '320px', offset: 14 }).setLngLat(lngLat).setDOMContent(el).addTo(map);
+  popup = new maplibregl.Popup({ maxWidth: '310px', offset: 18 }).setLngLat(lngLat).setDOMContent(el).addTo(map);
+  const opened = popup;
+  if (map.isMoving()) map.once('moveend', () => bringIntoView(opened)); else bringIntoView(opened);
   return popup;
+}
+/** Nudges the map if the popup would be cut off at its edge, which on a phone it often would.
+ *  Looks again afterwards, since the popup can swap sides as the map moves. */
+function bringIntoView(p, tries = 3) {
+  if (!p.isOpen() || !tries) return;
+  const box = p.getElement().getBoundingClientRect(), frame = map.getContainer().getBoundingClientRect();
+  const past = (lo, hi, from, to) => (hi > to - 4 ? Math.min(hi - to + 4, lo - from - 4) : lo < from + 4 ? lo - from - 4 : 0);
+  const x = past(box.left, box.right, frame.left, frame.right), y = past(box.top, box.bottom, frame.top, frame.bottom);
+  if (!x && !y) return;
+  map.once('moveend', () => bringIntoView(p, tries - 1));
+  map.panBy([x, y], { duration: 200 });
 }
 
 const prettyKind = (k) => (k ? k.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : '');
+
+const ROAD_KIND = { highway: 'Motorway', path: 'Path', rail: 'Railway', ferry: 'Ferry' };
 
 map.on('click', (e) => {
   if (measuring) { addMeasurePoint([e.lngLat.lng, e.lngLat.lat]); return; }
@@ -188,23 +308,44 @@ map.on('click', (e) => {
   }
   placePopup(e.lngLat, {
     title: p['name:en'] || p.name,
-    kind: f ? prettyKind(p.kind_detail && p.kind_detail !== p.kind ? p.kind_detail : p.kind) : '',
+    kind: f?.sourceLayer === 'roads' ? ROAD_KIND[p.kind] ?? 'Road' : prettyKind(p.kind_detail || p.kind),
     elevation: p.elevation ?? null,
   });
 });
 
-// ---------- style switcher ----------
-$('btn-style').addEventListener('click', (e) => { e.stopPropagation(); $('style-menu').hidden = !$('style-menu').hidden; });
-document.addEventListener('click', (e) => { if (!e.target.closest('#style-menu')) $('style-menu').hidden = true; });
-$('style-menu').addEventListener('click', (e) => {
-  const b = e.target.closest('[data-flavor]');
-  if (!b) return;
-  flavor = b.dataset.flavor;
-  store.set('flavor', flavor);
-  applyTheme();
-  map.setStyle(buildStyle(flavor));
-  $('style-menu').hidden = true;
-});
+// ---------- light: themes ----------
+/** A scrap of map in each theme's own colours. */
+const swatch = ({ id, map: m }) => `<span class="swatch" data-theme="${id}"><svg viewBox="0 0 88 54" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+  <path fill="${m.land}" d="M0 0h88v54H0z"/><path fill="${m.wood}" d="M50 0h38v20L70 28 52 18Z"/><path fill="${m.water}" d="M0 36c16-8 24 4 38 2s16 6 22 16H0Z"/>
+  <path fill="none" stroke="${m.casing}" stroke-width="5.5" d="M0 22c20 0 30-6 44 4s24 14 44 12"/><path fill="none" stroke="${m.a}" stroke-width="3.5" d="M0 22c20 0 30-6 44 4s24 14 44 12"/>
+  <g fill="none" stroke="var(--mark)" stroke-width="2.2"><path d="m17 5 5.5 9h-11Z"/><path d="M22 14 61 33"/><circle cx="66" cy="36" r="5.5"/></g></svg></span>`;
+$('theme-list').innerHTML = THEMES.map((t) => `<button role="radio" data-pick="${t.id}">${swatch(t)}<span><strong>${t.name}</strong><small>${t.when}</small></span></button>`).join('');
+
+function renderLight() {
+  const st = themes.state;
+  document.querySelectorAll('[data-pick]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.pick === st.now)));
+  document.querySelectorAll('[data-auto]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.auto === st.auto)));
+  $('theme-says').textContent = themes.describe();
+  $('theme-lum').value = Math.round((1 - st.lum) * 100);
+  $('theme-details').checked = st.details;
+}
+$('theme-list').addEventListener('click', (e) => { const id = e.target.closest('[data-pick]')?.dataset.pick; if (id) { themes.pick(id); renderLight(); } });
+$('theme-auto').addEventListener('click', (e) => { const mode = e.target.closest('[data-auto]')?.dataset.auto; if (mode) { themes.setAuto(mode); renderLight(); } });
+$('theme-lum').addEventListener('input', (e) => themes.setLum(1 - e.target.value / 100));
+/** Grid lines, the numbered margin and live grid references: there when you need them, out of the way when you don't. */
+function setDetails(on) {
+  themes.state.details = on;
+  themes.apply();
+  grid?.show(on);
+  map.resize();
+  margin.redraw();
+  renderLight();
+}
+$('theme-details').addEventListener('change', (e) => setDetails(e.target.checked));
+const dayNight = () => { themes.toggle(); renderLight(); toast(`${themes.current().name} theme`); };
+themes.apply();
+themes.refresh();
+renderLight();
 
 // ---------- search (reusable autocomplete) ----------
 const searchPlaces = (text, lat, lon) =>
@@ -275,19 +416,13 @@ function suggest(input, list, onChoose, { extra } = {}) {
   return { close };
 }
 
-function pinSvg() {
-  const d = document.createElement('div');
-  d.innerHTML = '<svg class="pin" viewBox="0 0 30 40"><path d="M15 0C6.7 0 0 6.6 0 14.7 0 25.7 15 40 15 40s15-14.3 15-25.3C30 6.6 23.3 0 15 0Z" fill="#d9480f"/><circle cx="15" cy="14.5" r="5.5" fill="#fff"/></svg>';
-  return d.firstChild;
-}
-
 const q = $('q');
 let resultMarker = null, lastResult = null;
 suggest(q, $('results'), (r) => {
   lastResult = r;
   const ll = [r.lon, r.lat];
   resultMarker?.remove();
-  resultMarker = new maplibregl.Marker({ element: pinSvg(), anchor: 'bottom' }).setLngLat(ll).addTo(map);
+  resultMarker = new maplibregl.Marker({ element: markEl('place', '', { size: 40 }) }).setLngLat(ll).addTo(map);
   resultMarker.getElement().addEventListener('click', (e) => {
     e.stopPropagation();
     placePopup({ lng: r.lon, lat: r.lat }, { title: r.name, kind: [r.kind, r.region].filter(Boolean).join(' · ') });
@@ -310,8 +445,8 @@ let mMarkers = [];
 function ensureMeasureLayer() {
   if (map.getSource('measure')) return;
   map.addSource('measure', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-  map.addLayer({ id: 'measure-casing', type: 'line', source: 'measure', paint: { 'line-color': '#fff', 'line-width': 6, 'line-opacity': 0.8 } });
-  map.addLayer({ id: 'measure-line', type: 'line', source: 'measure', paint: { 'line-color': '#d9480f', 'line-width': 3, 'line-dasharray': [2, 1.5] } });
+  addOverlay({ id: 'measure-casing', type: 'line', source: 'measure' }, () => ({ 'line-color': css('--paper'), 'line-width': 6, 'line-opacity': 0.8 }));
+  addOverlay({ id: 'measure-line', type: 'line', source: 'measure' }, () => ({ 'line-color': css('--mark'), 'line-width': 3, 'line-dasharray': [2, 1.5] }));
 }
 function updateMeasure() {
   try {
@@ -325,7 +460,7 @@ function updateMeasure() {
   for (let i = 1; i < mPoints.length; i++) total += haversine(mPoints[i - 1], mPoints[i]);
   $('measure-km').textContent = fmtMetric(total);
   $('measure-mi').textContent = fmtImperial(total);
-  $('measure-hint').textContent = mPoints.length ? 'Tap to add points · drag points to adjust' : 'Tap the map to add points';
+  $('measure-hint').textContent = mPoints.length ? 'Click to add more points, or drag one to adjust it' : 'Click the map to add points';
 }
 function addMeasurePoint(ll) {
   const el = document.createElement('div');
@@ -339,24 +474,25 @@ function addMeasurePoint(ll) {
 }
 function clearMeasure() { mMarkers.forEach((m) => m.remove()); mMarkers = []; mPoints = []; updateMeasure(); }
 function startMeasure() {
-  closeReach();
-  locate.close();
-  measuring = true;
-  popup?.remove();
-  $('btn-measure').setAttribute('aria-pressed', 'true');
-  $('measure-panel').hidden = false;
-  map.getCanvas().style.cursor = 'crosshair';
-  updateMeasure();
+  if (!measuring) {
+    closeDirections();
+    closeReach();
+    locate.close();
+    popup?.remove();
+    measuring = true;
+    map.getCanvas().style.cursor = 'crosshair';
+    updateMeasure();
+  }
+  showTool();
 }
 function stopMeasure() {
+  if (!measuring) return;
   measuring = false;
   clearMeasure();
-  $('btn-measure').setAttribute('aria-pressed', 'false');
-  $('measure-panel').hidden = true;
   map.getCanvas().style.cursor = '';
+  showTool();
 }
-$('btn-measure').addEventListener('click', () => (measuring ? stopMeasure() : startMeasure()));
-$('measure-done').addEventListener('click', stopMeasure);
+$('btn-measure').addEventListener('click', () => (view() === 'measure' ? stopMeasure() : startMeasure()));
 $('measure-clear').addEventListener('click', clearMeasure);
 $('measure-undo').addEventListener('click', () => { mMarkers.pop()?.remove(); mPoints.pop(); updateMeasure(); });
 map.on('style.load', () => { if (mPoints.length) updateMeasure(); });
@@ -365,16 +501,10 @@ map.on('style.load', () => { if (mPoints.length) updateMeasure(); });
 let places = store.get('saved', []);
 let savedMarkers = [];
 
-function starEl() {
-  const d = document.createElement('div');
-  d.innerHTML = '<svg class="saved-pin" viewBox="0 0 24 24"><path d="m12 1.8 3.1 6.4 7 .9-5.2 4.8 1.4 6.9L12 17.3l-6.3 3.5 1.4-6.9-5.2-4.8 7-.9L12 1.8Z" fill="#f2b705" stroke="#5c4300" stroke-width="1.2"/></svg>';
-  return d.firstChild;
-}
-
 function renderSaved() {
   savedMarkers.forEach((m) => m.remove());
   savedMarkers = places.map((p) => {
-    const mk = new maplibregl.Marker({ element: starEl() }).setLngLat([p.lon, p.lat]).addTo(map);
+    const mk = new maplibregl.Marker({ element: markEl('saved', '', { size: 28 }) }).setLngLat([p.lon, p.lat]).addTo(map);
     mk.getElement().title = p.name;
     mk.getElement().addEventListener('click', (e) => { e.stopPropagation(); placePopup({ lng: p.lon, lat: p.lat }, { title: p.name, kind: 'Saved place' }); });
     return mk;
@@ -382,26 +512,26 @@ function renderSaved() {
   const list = $('saved-list');
   list.innerHTML = '';
   $('saved-empty').hidden = places.length > 0;
-  $('saved-export').disabled = !places.length;
+  $('saved-count').textContent = places.length;
+  $('saved-count').hidden = !places.length;
+  $('saved-export').hidden = !places.length;
   for (const p of places) {
     const li = document.createElement('li');
     li.innerHTML = `
-      <button class="go"><strong>${esc(p.name)}</strong><span>${esc(osRef(p.lat, p.lon, 8) || fmtLL(p.lat, p.lon, 4))}</span></button>
-      <button class="icon-btn" data-act="rename" title="Rename" aria-label="Rename ${esc(p.name)}"><svg viewBox="0 0 24 24"><path d="M4 17.2V20h2.8l8.3-8.3-2.8-2.8L4 17.2Zm15.7-9.5-2.8-2.8 1.4-1.4a1 1 0 0 1 1.4 0l1.4 1.4a1 1 0 0 1 0 1.4l-1.4 1.4Z"/></svg></button>
-      <button class="icon-btn" data-act="delete" title="Delete" aria-label="Delete ${esc(p.name)}"><svg viewBox="0 0 24 24"><path d="M7 21a2 2 0 0 1-2-2V7H4V5h5V4h6v1h5v2h-1v12a2 2 0 0 1-2 2H7Zm2-4h2V9H9v8Zm4 0h2V9h-2v8Z"/></svg></button>`;
-    li.querySelector('.go').onclick = () => {
-      map.flyTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 14) });
-      if (matchMedia('(max-width: 600px)').matches) toggleSaved(false);
-    };
-    li.querySelector('[data-act=rename]').onclick = () => {
-      const n = prompt('Rename', p.name);
-      if (n && n.trim()) { p.name = n.trim(); store.set('saved', places); renderSaved(); }
+      <button class="go">${markSvg('saved', '', { size: 28 })}<span><strong>${esc(p.name)}</strong><small>${esc(osRef(p.lat, p.lon, 8) || fmtLL(p.lat, p.lon, 4))}</small></span></button>
+      <button class="icon-btn" data-act="rename" title="Rename" aria-label="Rename ${esc(p.name)}"><svg class="f"><use href="#i-edit"/></svg></button>
+      <button class="icon-btn" data-act="delete" title="Delete" aria-label="Delete ${esc(p.name)}"><svg class="f"><use href="#i-bin"/></svg></button>`;
+    li.querySelector('.go').onclick = () => map.flyTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 14) });
+    li.querySelector('[data-act=rename]').onclick = async () => {
+      const n = await askName('Rename this place', p.name);
+      if (n) { p.name = n; store.set('saved', places); renderSaved(); }
     };
     li.querySelector('[data-act=delete]').onclick = () => {
-      if (!confirm(`Delete “${p.name}”?`)) return;
+      const was = places;
       places = places.filter((x) => x !== p);
       store.set('saved', places);
       renderSaved();
+      toast(`Deleted “${p.name}”`, { label: 'Undo', run: () => { places = was; store.set('saved', places); renderSaved(); } });
     };
     list.appendChild(li);
   }
@@ -412,12 +542,6 @@ function addSaved(p) {
   renderSaved();
   toast(`Saved “${p.name}”`);
 }
-function toggleSaved(show = $('saved-panel').hidden) {
-  $('saved-panel').hidden = !show;
-  $('btn-saved').setAttribute('aria-pressed', String(show));
-}
-$('btn-saved').addEventListener('click', () => toggleSaved());
-$('saved-close').addEventListener('click', () => toggleSaved(false));
 $('saved-export').addEventListener('click', () => {
   const x = (s) => esc(s);
   const gpx = `<?xml version="1.0" encoding="UTF-8"?>
@@ -434,7 +558,7 @@ ${places.map((p) => `  <wpt lat="${p.lat.toFixed(6)}" lon="${p.lon.toFixed(6)}">
 renderSaved();
 
 // ---------- directions / routing ----------
-const MODE_COLOR = { car: '#1c7ed6', bike: '#2f9e44', foot: '#7048e8' };
+const MODE_DASH = { car: [1, 0], bike: [3, 1.5], foot: [0.1, 1.7] }; // one colour, so the line itself shows how you travel
 const dir = {
   open: false,
   mode: store.get('mode', 'car'),
@@ -450,20 +574,21 @@ const fmtDuration = (s) => {
   const h = Math.floor(m / 60), r = m % 60;
   return r ? `${h} h ${r} min` : `${h} h`;
 };
+const FIT = 44; // space to leave round a route or area when zooming to it
 const fmtDist = (m) => `${fmtMetric(m)} (${fmtImperial(m)})`;
-const placeLabel = (lat, lon, name) => name || osRef(lat, lon, 8) || fmtLL(lat, lon, 4);
+const stopShape = (i) => (i === 0 ? 'first' : i === dir.stops.length - 1 ? 'last' : 'via');
+const placeLabel = (lat, lon, name) => name || (themes.state.details ? osRef(lat, lon, 8) || fmtLL(lat, lon, 4) : 'Spot on the map');
 
 function renderStops() {
   const ol = $('dir-stops');
   ol.innerHTML = '';
   dir.stops.forEach((st, i) => {
     const li = document.createElement('li');
-    const pos = i === 0 ? 'first' : i === dir.stops.length - 1 ? 'last' : '';
-    const ph = i === 0 ? 'Start — search or click the map' : i === dir.stops.length - 1 ? 'Destination' : `Stop ${i + 1}`;
+    const ph = i === 0 ? 'Where from?' : i === dir.stops.length - 1 ? 'Where to?' : 'Stop on the way';
     li.innerHTML = `
-      <span class="stop-badge ${pos}">${letter(i)}</span>
+      ${markSvg(stopShape(i), letter(i))}
       <input type="search" autocomplete="off" spellcheck="false" placeholder="${ph}" aria-label="${esc(ph)}" value="${esc(st.label)}">
-      ${dir.stops.length > 2 ? `<button class="icon-btn" data-act="remove" title="Remove stop" aria-label="Remove stop ${letter(i)}"><svg viewBox="0 0 24 24"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4Z"/></svg></button>` : ''}
+      ${dir.stops.length > 2 ? `<button class="icon-btn" data-act="remove" title="Remove stop" aria-label="Remove stop ${letter(i)}"><svg class="i"><use href="#i-close"/></svg></button>` : ''}
       <ul class="results" role="listbox" hidden></ul>`;
     const input = li.querySelector('input');
     suggest(input, li.querySelector('.results'), (r) => setStop(i, { label: r.name, ll: [r.lon, r.lat] }, { fit: true, focusNext: true }), { extra: routeSuggestion });
@@ -485,9 +610,8 @@ function renderStopMarkers() {
   if (!dir.open) return;
   dir.stops.forEach((st, i) => {
     if (!st.ll) return;
-    const el = document.createElement('div');
-    el.className = `stop-pin ${i === 0 ? 'first' : i === dir.stops.length - 1 ? 'last' : ''}`;
-    el.textContent = letter(i);
+    const el = markEl(stopShape(i), letter(i));
+    el.classList.add('drag');
     el.title = `${letter(i)}: ${st.label} — drag to move`;
     const mk = new maplibregl.Marker({ element: el, draggable: true }).setLngLat(st.ll).addTo(map);
     mk.on('dragend', () => {
@@ -507,12 +631,10 @@ function setStop(i, stop, opts = {}) {
 }
 
 function openDirections() {
-  if (dir.open) return;
+  if (dir.open) { showTool(); return; }
   locate.close();
+  stopMeasure();
   dir.open = true;
-  $('dir-panel').hidden = false;
-  document.querySelector('.topbar').hidden = true;
-  if (measuring) stopMeasure();
   popup?.remove();
   // Coming from "What can I get to?": start from the same place, the same way.
   const fromReach = reachState.open;
@@ -520,8 +642,8 @@ function openDirections() {
     if (reachState.ll && !dir.stops[0].ll) dir.stops[0] = { label: reachState.label, ll: reachState.ll };
     dir.mode = reachState.mode;
     closeReach();
-    document.querySelector('.topbar').hidden = true;
   }
+  showTool();
   // A searched place becomes the destination.
   if (lastResult && !fromReach && !dir.stops.some((s) => s.ll)) {
     dir.stops[dir.stops.length - 1] = { label: lastResult.name, ll: [lastResult.lon, lastResult.lat] };
@@ -536,16 +658,15 @@ function openDirections() {
 function closeDirections() {
   if (!dir.open) return;
   dir.open = false;
-  $('dir-panel').hidden = true;
-  document.querySelector('.topbar').hidden = false;
   dir.route = null;
+  showTool();
   renderStopMarkers();
   drawRoute();
   if (lastResult && resultMarker) resultMarker.addTo(map);
 }
 
 function renderModes() {
-  document.querySelectorAll('.modes [data-mode]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === dir.mode)));
+  document.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === dir.mode)));
 }
 
 function drawRoute() {
@@ -554,13 +675,13 @@ function drawRoute() {
     if (!map.getSource('route')) {
       map.addSource('route', { type: 'geojson', data });
       const before = map.getLayer('measure-casing') ? 'measure-casing' : undefined;
-      map.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#fff', 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 5, 14, 10] } }, before);
-      map.addLayer({ id: 'route-line', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': MODE_COLOR[dir.mode], 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 3, 14, 6] } }, before);
+      const layout = { 'line-join': 'round', 'line-cap': 'round' };
+      addOverlay({ id: 'route-casing', type: 'line', source: 'route', layout }, () => ({ 'line-color': css('--paper'), 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 6, 14, 11] }), before);
+      addOverlay({ id: 'route-line', type: 'line', source: 'route', layout }, () => ({ 'line-color': css('--mark'), 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 3.5, 14, 6] }), before);
     } else {
       map.getSource('route').setData(data);
     }
-    map.setPaintProperty('route-line', 'line-color', MODE_COLOR[dir.route?.mode || dir.mode]);
-    map.setPaintProperty('route-line', 'line-dasharray', (dir.route?.mode || dir.mode) === 'foot' ? [1, 1.5] : [1, 0]);
+    map.setPaintProperty('route-line', 'line-dasharray', MODE_DASH[dir.route?.mode || dir.mode]);
   } catch { /* style still loading — redrawn on style.load */ }
 }
 map.on('style.load', () => { if (dir.route) drawRoute(); });
@@ -599,13 +720,15 @@ async function updateRoute({ fit = false } = {}) {
   }
   dir.route = body;
   drawRoute();
-  const arrive = new Date(Date.now() + body.duration * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const arrive = new Date(Date.now() + body.duration * 1000), end = pts[pts.length - 1].ll;
+  const light = arrivalLight(arrive, end[1], end[0]);
   const usedIdx = dir.stops.map((s, i) => (s.ll ? i : -1)).filter((i) => i >= 0);
   summary.innerHTML = `
-    <div class="big">${fmtDuration(body.duration)}<span class="sub">${fmtDist(body.distance)}</span></div>
-    <div class="hint">Arrive around ${arrive}${body.mode === 'car' ? ' · typical speeds, no live traffic' : ''}</div>
+    <div class="figures"><strong>${fmtDuration(body.duration)}</strong><span>${fmtDist(body.distance)}</span></div>
+    <p>Arrive about ${arrive.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${body.mode === 'car' ? ', without traffic' : ''}</p>
+    ${light ? `<p class="warn">That’s ${light}</p>` : ''}
     ${body.legs.length > 1 ? `<ul class="legs">${body.legs.map((l, i) => `<li>${letter(usedIdx[i])} → ${letter(usedIdx[i + 1])}: ${fmtDuration(l.duration)} · ${fmtMetric(l.distance)}</li>`).join('')}</ul>` : ''}
-    <a class="btn small" target="_blank" href="${esc(sheetLink(pts))}" title="Printable route, grid references, bearings, backup route and key places">Grab sheet</a>`;
+    <a class="btn" target="_blank" href="${esc(sheetLink(pts))}" title="Printable route, grid references, bearings, backup route and key places">Print this route</a>`;
   steps.innerHTML = '';
   for (const st of body.steps) {
     const li = document.createElement('li');
@@ -617,14 +740,11 @@ async function updateRoute({ fit = false } = {}) {
   if (fit) {
     const b = new maplibregl.LngLatBounds();
     body.coordinates.forEach((c) => b.extend(c));
-    const panel = $('dir-panel');
-    const wide = innerWidth > 600;
-    map.fitBounds(b, { padding: { top: wide ? 60 : panel.offsetHeight + 20, bottom: 60, left: wide ? panel.offsetWidth + 70 : 30, right: 70 }, maxZoom: 16 });
+    map.fitBounds(b, { padding: FIT, maxZoom: 16 });
   }
 }
 
-$('btn-directions').addEventListener('click', openDirections);
-$('dir-close').addEventListener('click', closeDirections);
+$('btn-directions').addEventListener('click', () => (view() === 'dir' ? closeDirections() : openDirections()));
 $('dir-add').addEventListener('click', () => {
   dir.stops.push({ label: '', ll: null });
   renderStops();
@@ -635,7 +755,7 @@ $('dir-reverse').addEventListener('click', () => {
   renderStops();
   updateRoute();
 });
-document.querySelectorAll('.modes [data-mode]').forEach((b) => b.addEventListener('click', () => {
+document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
   dir.mode = b.dataset.mode;
   store.set('mode', dir.mode);
   renderModes();
@@ -658,31 +778,44 @@ function directionsAt(ll, label, which) {
 
 // ---------- resources: water, medical, food, fuel, shelter, tools ----------
 const catById = new Map(CATEGORIES.map((c) => [c.id, c]));
-const badge = (c) => `<span class="badge" style="--c:${c.color}" aria-hidden="true">${c.letter}</span>`;
+const badge = (c) => `<span class="badge" style="--c:var(--cat-${c.id})" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="${c.icon}"/></svg></span>`;
 const shownCats = new Set(store.get('resources', []).filter((id) => catById.has(id)));
 const resourceData = { type: 'FeatureCollection', features: [] };
 let resourceSeq = 0;
 const NO_RESOURCES = 'Not set up yet. In the app folder run: npm run setup-data -- --only=resources (no internet needed).';
 
+/** In red light only the picture tells resources apart, so they are drawn big enough to read from further out. */
+const resourceSize = () => (themes.current().id === 'red' ? ['interpolate', ['linear'], ['zoom'], 7, 0.65, 13, 1] : ['interpolate', ['linear'], ['zoom'], 7, 0.35, 12, 0.65, 15, 1]);
+/** Dot and symbol in one picture, so that where places crowd together the top one stays readable. */
+function drawResourceIcons() {
+  const SIZE = 24, SCALE = 3, canvas = document.createElement('canvas');
+  canvas.width = canvas.height = SIZE * SCALE;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  for (const c of CATEGORIES) {
+    ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+    ctx.lineWidth = 1.5;
+    ctx.clearRect(0, 0, SIZE, SIZE);
+    ctx.beginPath(); ctx.arc(12, 12, 10.5, 0, 7);
+    ctx.fillStyle = css(`--cat-${c.id}`); ctx.fill();
+    ctx.strokeStyle = css('--paper'); ctx.stroke();
+    ctx.translate(12, 12); ctx.scale(0.66, 0.66); ctx.translate(-12, -12);
+    ctx.fillStyle = css('--on-cat'); ctx.fill(new Path2D(c.icon), 'evenodd');
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height), id = `resource-${c.id}`;
+    if (map.hasImage(id)) map.updateImage(id, img); else map.addImage(id, img, { pixelRatio: SCALE });
+  }
+}
 function drawResources() {
   try {
     if (map.getSource('resources')) { map.getSource('resources').setData(resourceData); return; }
     map.addSource('resources', { type: 'geojson', data: resourceData });
-    map.addLayer({ id: 'resources-dot', type: 'circle', source: 'resources', paint: {
-      'circle-color': ['get', 'color'],
-      'circle-radius': ['interpolate', ['linear'], ['zoom'], 7, 3.5, 12, 6, 15, 10],
-      'circle-stroke-color': '#fff',
-      'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 7, 0.5, 13, 1.5],
-    } });
-    map.addLayer({ id: 'resources-letter', type: 'symbol', source: 'resources', minzoom: 12.5,
-      layout: { 'text-field': ['get', 'letter'], 'text-font': ['Noto Sans Medium'], 'text-size': ['interpolate', ['linear'], ['zoom'], 12.5, 8, 15, 12], 'text-allow-overlap': true, 'text-ignore-placement': true },
-      paint: { 'text-color': '#fff' } });
+    drawResourceIcons();
+    addOverlay({ id: 'resources-dot', type: 'symbol', source: 'resources', layout: { 'icon-image': ['concat', 'resource-', ['get', 'cat']], 'icon-size': resourceSize(), 'icon-allow-overlap': true, 'icon-ignore-placement': true } }, () => ({}));
   } catch { /* style still loading — redrawn on style.load */ }
 }
 
 async function updateResources() {
   const mine = ++resourceSeq;
-  const hint = $('resource-menu').querySelector('.hint');
+  const hint = $('key-hint');
   let body = { items: [], tooMany: [] };
   if (shownCats.size) {
     const b = map.getBounds();
@@ -695,38 +828,33 @@ async function updateResources() {
     if (mine !== resourceSeq) return;
   }
   resourceData.features = body.items.map((r) => {
-    const c = catById.get(r.cat);
-    return { type: 'Feature', geometry: { type: 'Point', coordinates: [r.lon, r.lat] }, properties: { ...r, color: c.color, letter: c.letter } };
+    return { type: 'Feature', geometry: { type: 'Point', coordinates: [r.lon, r.lat] }, properties: r };
   });
   drawResources();
   const hidden = body.tooMany.map((id) => catById.get(id).label.toLowerCase());
   const msg = body.error || (hidden.length ? `Zoom in to see ${hidden.join(', ')}` : '');
   if (msg && msg !== hint.textContent) toast(msg);
   hint.textContent = msg;
-  hint.hidden = !msg;
 }
 
-function renderResourceMenu() {
-  $('resource-menu').querySelectorAll('[data-cat]').forEach((b) => b.setAttribute('aria-checked', String(shownCats.has(b.dataset.cat))));
-  $('btn-resources').setAttribute('aria-pressed', String(shownCats.size > 0));
+function renderKey() {
+  $('key').querySelectorAll('[data-cat]').forEach((b) => b.setAttribute('aria-pressed', String(shownCats.has(b.dataset.cat))));
+  $('near-now').textContent = shownCats.size;
+  $('near-now').hidden = !shownCats.size;
 }
-$('resource-menu').innerHTML = `${CATEGORIES.map((c) => `<button role="menuitemcheckbox" data-cat="${c.id}">${badge(c)}${c.label}</button>`).join('')}<p class="hint" hidden></p>`;
-$('resource-menu').addEventListener('click', (e) => {
+$('key').innerHTML = CATEGORIES.map((c) => `<button data-cat="${c.id}" title="Show ${c.label.toLowerCase()} on the map">${badge(c)}<span>${c.label}</span><i class="tick"></i></button>`).join('');
+$('key').addEventListener('click', (e) => {
   const id = e.target.closest('[data-cat]')?.dataset.cat;
   if (!id) return;
   if (!shownCats.delete(id)) shownCats.add(id);
   store.set('resources', [...shownCats]);
-  renderResourceMenu();
+  renderKey();
   updateResources();
 });
-const toggleResourceMenu = (show = $('resource-menu').hidden) => { $('resource-menu').hidden = !show; if (show) $('style-menu').hidden = true; };
-$('btn-resources').addEventListener('click', () => toggleResourceMenu());
-document.addEventListener('click', (e) => { if (!e.target.closest('#resource-menu, #btn-resources')) toggleResourceMenu(false); });
-renderResourceMenu();
+renderKey();
 map.on('moveend', () => { if (shownCats.size) updateResources(); });
 
 // ---------- what can I get to? ----------
-const REACH_COLOR = '#7048e8'; // not blue or green, so rivers and woods still show through
 const reachState = { open: false, mode: store.get('reachMode', 'foot'), minutes: store.get('reachMinutes', 60), label: '', ll: null, result: null, marker: null, seq: 0 };
 const fmtLimit = (m) => (m < 60 ? `${m} min` : m === 60 ? '1 hour' : `${m / 60} hours`);
 
@@ -738,8 +866,8 @@ function drawReach() {
       map.addSource('reach', { type: 'geojson', data });
       // Under the labels, so place names stay readable.
       const before = map.getStyle().layers.find((l) => l.type === 'symbol')?.id;
-      map.addLayer({ id: 'reach-fill', type: 'fill', source: 'reach', paint: { 'fill-color': REACH_COLOR, 'fill-opacity': DARK.has(flavor) ? 0.1 : 0.17, 'fill-antialias': false } }, before);
-      map.addLayer({ id: 'reach-line', type: 'line', source: 'reach', paint: { 'line-color': REACH_COLOR, 'line-width': 1.5, 'line-opacity': 0.8 } }, before);
+      addOverlay({ id: 'reach-fill', type: 'fill', source: 'reach' }, () => ({ 'fill-color': css('--mark'), 'fill-opacity': themes.current().dark ? 0.16 : 0.13, 'fill-antialias': false }), before);
+      addOverlay({ id: 'reach-line', type: 'line', source: 'reach' }, () => ({ 'line-color': css('--mark'), 'line-width': 1.5, 'line-opacity': 0.85 }), before);
     } else map.getSource('reach').setData(data);
   } catch { /* style still loading — redrawn on style.load */ }
 }
@@ -771,9 +899,7 @@ function renderReachList() {
       const b = e.target.closest('[data-i]');
       if (!b) return;
       const p = nearest[+b.dataset.i];
-      // Keep the place and its popup clear of the panel.
-      const wide = innerWidth > 600, panel = $('reach-panel');
-      map.flyTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 15), offset: wide ? [panel.offsetWidth / 2, 80] : [0, panel.offsetHeight / 2 + 60] });
+      map.flyTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 15), offset: [0, 90] }); // room for its popup above
       placePopup({ lng: p.lon, lat: p.lat }, { title: p.name, kind: `${p.kind} · about ${fmtDuration(p.seconds)} away` });
     });
     box.appendChild(el);
@@ -786,7 +912,7 @@ async function updateReach({ fit = false } = {}) {
   if (!reachState.ll) {
     reachState.result = null;
     drawReach(); renderReachList();
-    summary.textContent = 'Pick a starting point to see how far you can get and what’s there.';
+    summary.textContent = 'Choose a start, or click the map, to see how far you can get.';
     return;
   }
   summary.textContent = 'Working it out…';
@@ -801,13 +927,13 @@ async function updateReach({ fit = false } = {}) {
   renderReachList();
   if (!res?.ok) { summary.innerHTML = `<span class="error">${esc(body.error || 'Something went wrong')}</span>`; return; }
   const shades = body.areas.map((a) => fmtLimit(a.minutes)).reverse();
-  summary.textContent = `Shaded from dark to light: ${shades.join(', ')}. ${reachState.mode === 'car' ? 'Typical speeds, no live traffic. ' : ''}Map data may be out of date, so places may have closed.`;
+  const list = shades.length > 1 ? `${shades.slice(0, -1).join(', ')} and ${shades.at(-1)}, strongest first` : shades[0];
+  summary.textContent = `Shading shows ${list}${reachState.mode === 'car' ? ', without traffic' : ''}. Some places may have closed.`;
   if (fit) {
     const b = new maplibregl.LngLatBounds();
     body.areas[0].coordinates.forEach((poly) => poly[0].forEach((c) => b.extend(c)));
     if (b.isEmpty()) return;
-    const wide = innerWidth > 600, panel = $('reach-panel');
-    map.fitBounds(b, { padding: { top: wide ? 40 : panel.offsetHeight + 20, bottom: 50, left: wide ? panel.offsetWidth + 40 : 20, right: 70 }, maxZoom: 16 });
+    map.fitBounds(b, { padding: FIT, maxZoom: 16 });
   }
 }
 
@@ -815,8 +941,8 @@ function setReachOrigin({ label, ll }, opts = { fit: true }) {
   Object.assign(reachState, { label, ll });
   $('reach-q').value = label;
   reachState.marker?.remove();
-  const el = document.createElement('div');
-  el.className = 'stop-pin first';
+  const el = markEl('first');
+  el.classList.add('drag');
   el.title = `Start: ${label} — drag to move`;
   const mk = new maplibregl.Marker({ element: el, draggable: true }).setLngLat(ll).addTo(map);
   mk.on('dragend', () => { const p = mk.getLngLat(); setReachOrigin({ label: placeLabel(p.lat, p.lng), ll: [p.lng, p.lat] }, {}); });
@@ -828,15 +954,13 @@ function setReachOrigin({ label, ll }, opts = { fit: true }) {
 function openReach(origin) {
   if (!reachState.open) {
     locate.close();
-    if (dir.open) closeDirections();
-    if (measuring) stopMeasure();
+    closeDirections();
+    stopMeasure();
     popup?.remove();
     reachState.open = true;
-    $('reach-panel').hidden = false;
-    document.querySelector('.topbar').hidden = true;
-    $('btn-reach').setAttribute('aria-pressed', 'true');
     renderReachControls();
   }
+  showTool();
   // Start from the place given, or the one searched for, or the last one used here.
   origin ??= lastResult ? { label: lastResult.name, ll: [lastResult.lon, lastResult.lat] } : reachState.ll && { label: reachState.label, ll: reachState.ll };
   if (origin) setReachOrigin(origin);
@@ -849,11 +973,9 @@ function closeReach() {
   reachState.seq++;
   reachState.result = null;
   reachState.marker?.remove();
-  $('reach-panel').hidden = true;
-  document.querySelector('.topbar').hidden = false;
-  $('btn-reach').setAttribute('aria-pressed', 'false');
   drawReach();
   renderReachList();
+  showTool();
 }
 
 suggest($('reach-q'), $('reach-results'), (r) => setReachOrigin({ label: r.name, ll: [r.lon, r.lat] }));
@@ -863,8 +985,7 @@ $('reach-q').addEventListener('input', () => {
   reachState.marker?.remove();
   updateReach();
 });
-$('btn-reach').addEventListener('click', () => (reachState.open ? closeReach() : openReach()));
-$('reach-close').addEventListener('click', closeReach);
+$('btn-reach').addEventListener('click', () => (view() === 'reach' ? closeReach() : openReach()));
 document.querySelectorAll('[data-rmode]').forEach((b) => b.addEventListener('click', () => {
   reachState.mode = b.dataset.rmode;
   store.set('reachMode', reachState.mode);
@@ -880,16 +1001,15 @@ document.querySelectorAll('[data-minutes]').forEach((b) => b.addEventListener('c
 
 // ---------- where am I? ----------
 const locate = createLocate({
-  map, Marker: maplibregl.Marker, LngLatBounds: maplibregl.LngLatBounds, $, esc, store, suggest, placePopup, placeLabel, fmtMetric,
+  map, Marker: maplibregl.Marker, LngLatBounds: maplibregl.LngLatBounds, $, esc, store, suggest, placePopup, placeLabel, fmtMetric, addOverlay, css, FIT,
   describe: (lat, lon) => osRef(lat, lon, 8) || fmtLL(lat, lon, 4),
   onOpen: () => {
     closeDirections();
     closeReach();
-    if (measuring) stopMeasure();
+    stopMeasure();
     popup?.remove();
-    document.querySelector('.topbar').hidden = true;
   },
-  onClose: () => { document.querySelector('.topbar').hidden = false; },
+  onChange: showTool,
 });
 
 // ---------- typed routes: "SW1A 1AA to BA1 1AA", "walk from X to Y via Z" ----------
@@ -930,18 +1050,19 @@ function planRoute(stops, mode, needsLocation) {
   resultMarker?.remove(); resultMarker = null; lastResult = null;
   if (dir.open) { renderModes(); renderStops(); } else openDirections();
   updateRoute({ fit: true });
-  if (needsLocation) toast('Tap the location button (top right) to use where you are, or type a start');
+  if (needsLocation) toast('Press the location button (top right) to use where you are, or type a start');
 }
 
 // ---------- keyboard shortcuts ----------
+const KEYS = {
+  '/': () => { while (view() !== 'home') closeTool(); setDock(true); q.focus(); q.select(); },
+  w: () => $('btn-locate').click(), d: () => $('btn-directions').click(), t: () => $('btn-reach').click(), m: () => $('btn-measure').click(),
+  s: () => $('btn-saved').click(), r: () => $('btn-near').click(), l: () => $('btn-light').click(), n: dayNight, h: () => setDock(document.body.dataset.dock === 'hidden'),
+  g: () => { setDetails(!themes.state.details); toast(`Map details ${themes.state.details ? 'on' : 'off'}`); },
+  escape: closeTool,
+};
 document.addEventListener('keydown', (e) => {
-  if (e.target.matches('input, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.key === '/') { e.preventDefault(); q.focus(); q.select(); }
-  else if (e.key === 'm' || e.key === 'M') measuring ? stopMeasure() : startMeasure();
-  else if (e.key === 's' || e.key === 'S') toggleSaved();
-  else if (e.key === 'd' || e.key === 'D') dir.open ? closeDirections() : openDirections();
-  else if (e.key === 'r' || e.key === 'R') toggleResourceMenu();
-  else if (e.key === 't' || e.key === 'T') { e.preventDefault(); reachState.open ? closeReach() : openReach(); }
-  else if (e.key === 'w' || e.key === 'W') { e.preventDefault(); locate.isOpen() ? locate.close() : locate.open(); }
-  else if (e.key === 'Escape') { popup?.remove(); toggleResourceMenu(false); if (measuring) stopMeasure(); else if (dir.open) closeDirections(); else if (reachState.open) closeReach(); else locate.close(); toggleSaved(false); $('style-menu').hidden = true; }
+  if (e.target.matches('input, textarea, select') || e.ctrlKey || e.metaKey || e.altKey || $('ask').open) return;
+  const run = KEYS[e.key.toLowerCase()];
+  if (run) { e.preventDefault(); run(); }
 });

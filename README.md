@@ -9,10 +9,59 @@ You download the data once while online. After that, everything runs from your
 own computer: map tiles, labels, icons, search, route planning and the app
 itself.
 
+## Finding your way around
+
+Search at the top, and below it a short list of questions, such as *Where am I?* and
+*How do I get there?* Pick one and its tools open beside the map. On a phone they run
+along the bottom. Click anywhere on the map for directions, to save the spot, or for
+**More**.
+
+Everything you add to the map is in one colour: a triangle is the start, a circle
+is a stop, a double circle is the finish and a two-tone square is a saved place.
+
+**Themes** (the half-filled circle at the top, or `L`). Choose by the light you are in:
+
+| Theme | For |
+|---|---|
+| Day | everyday use |
+| Sunlight | bright sun or e-ink screens: black roads on white, for the strongest contrast |
+| Dusk | evenings and dim rooms |
+| Blackout | saving battery on an OLED screen, or giving off as little light as possible |
+| Red light | out in the dark: everything is red, to help your eyes stay used to it |
+
+The theme can stay put, follow your device's light or dark setting, or change at
+sunrise and sunset for wherever the map is. A slider dims the screen further than
+your device may allow. Turn the screen's own brightness down too: a bright red
+screen still affects your night vision.
+
+**Map details** (`G`, or the tick box under the themes) is off to begin with. Turn it
+on to read the map like a paper one: it adds National Grid lines, the live grid
+reference under your cursor, and a margin round the map. Each black or white bar in the
+margin is one grid square, and the coloured flags show the figures to read off.
+Northern Ireland and the Channel Islands have no grid lines or numbers.
+
+**Daylight.** The foot of the panel shows how much daylight is left at the middle of
+the map (on a phone, with map details on), and Directions warns you if you would
+arrive in the dark or close to it. Times are worked out on your computer and are good
+to a few minutes; hills are not allowed for.
+
+**Keyboard**
+
+| Key | |
+|---|---|
+| `/` | search |
+| `W` `D` `R` `T` `M` | Where am I?, How do I get there?, What's around here?, What can I get to?, How far is it? |
+| `S` | saved places |
+| `L` | themes |
+| `N` | switch between your day theme and your night theme |
+| `G` | map details on or off |
+| `H` | hide or show the panel |
+| `Esc` | back |
+
 ## Features
 
-- **Directions** (`D`, or the arrow button in the search box). Plan routes by
-  car, bike or on foot between two or more stops:
+- **How do I get there?** (`D`). Plan routes by car, bike or on foot between two or
+  more stops:
   - Or just type the whole route into the search box and press Enter:
 
     | You type | You get |
@@ -29,17 +78,17 @@ itself.
     search results are still listed underneath.
   - Type each stop (places, postcodes and grid references all work), or click
     the map to fill the next empty stop.
-  - In any map popup, choose **Directions to here**, **From here** or
-    **Add as stop**.
-  - Drag the lettered pins to adjust a stop, use **+ Add stop** for more stops,
-    and **⇅** to reverse the order.
+  - Or click a place on the map and choose **Directions**, **Add stop**, or
+    **More** and then **Directions from here**.
+  - Drag the lettered marks to adjust a stop, use **Add a stop** for more, and the
+    arrows at the top of the panel to reverse the order.
   - You get the total time and distance, a breakdown for each leg, an estimated
     arrival time and turn-by-turn directions. Click a direction to zoom to it.
   - Car routes follow one-way streets and speed limits, and use car ferries
     where OpenStreetMap marks them. Bike routes avoid major roads where
     reasonable. Walking routes use footpaths, bridleways and steps.
   - Times assume typical speeds; there is no live traffic.
-- **Grab sheet.** Once a route is planned, **Grab sheet** opens a black-and-white
+- **Grab sheet.** Once a route is planned, **Print this route** opens a black-and-white
   version to print or save as a PDF, for when there is no power. It has a map,
   every turn with its grid reference and the bearing to the next one, a backup
   route that avoids the main one where it can, and water, medical help, food,
@@ -56,14 +105,14 @@ itself.
 
   Both depend on what OpenStreetMap has recorded. Treat the answer as a strong hint,
   and check it against what's around you.
-- **What can I get to?** (`T`, or **Reach from here** in any map popup). Pick a
+- **What can I get to?** (`T`, or under **More** when you click a place). Pick a
   start, a way of travelling and a limit (15 minutes to 2 hours). The map shades
   everywhere you can reach and lists the nearest water, medical help, food, fuel,
   shelter and tools, with travel times. Click one to see it, then
-  **Directions to here**. Times are the fastest possible; Directions may take a
+  **Directions**. Times are the fastest possible; Directions may take a
   little longer because it prefers quieter streets and paths for walking and cycling.
-- **Resources** (`R`). Show water, medical, food, fuel, shelter and tools on the
-  map. In busy areas you may need to zoom in first. This is a snapshot of
+- **What's around here?** (`R`). Tick water, medical, food, fuel, shelter or tools to
+  show them on the map. In busy areas you may need to zoom in first. This is a snapshot of
   OpenStreetMap: places may have closed or be missing, and springs are untreated.
 - **Full detail everywhere.** Roads, streets, paths, buildings, rivers, woods,
   parks, shops, pubs, stations and other points of interest (OpenStreetMap
@@ -75,19 +124,21 @@ itself.
   - all 1.84 million UK postcodes: full (`SW1A 1AA`), partial (`M1 1`) or
     district only (`EH1`)
   - OS grid references: `NN 166 712`, `SU3715`, or 6, 8 or 10 figures
+  - Plus Codes: `9C3W9QCJ+2V`, or short with a place, `9QCJ+2V Reading`. A short
+    code on its own is taken as the one closest to the middle of the map
   - coordinates, for example `51.501, -0.142`
-- **OS grid references** are shown live under the cursor, in every popup and
-  for saved places. Click the readout to copy it. Northern Ireland uses the
-  Irish Grid, so it shows lat/lon only.
-- **Click anywhere** to see coordinates, grid reference and, for peaks, height.
-- **Measure distance** (`M`). Click points along a route and drag them to
+- **OS grid references** are shown for every place you click or save, and live under
+  the cursor with map details on (click that one to copy it). Northern Ireland uses
+  the Irish Grid, so it shows lat/lon only.
+- **Click anywhere** to see what's there, its grid reference and, for peaks, its
+  height. Coordinates and the Plus Code are under **More**.
+- **How far is it?** (`M`). Click points along a route and drag them to
   adjust. The total shows in km and miles.
-- **Saved places** (`S`). Star any spot, rename or delete it, and export the
+- **Saved places** (`S`). Save any spot, rename or delete it, and export the
   list as GPX for a GPS device or another app. Saved places are kept in your
   browser.
 - **My location.** This needs a device with a GPS receiver. Laptops without
   GPS normally find their position from Wi-Fi, which needs the internet.
-- **Five map styles:** Light, White, Greyscale, Dark and Night.
 - The app remembers where you were and puts your position in the URL, so you
   can bookmark a view.
 
@@ -164,7 +215,10 @@ locate.mjs     ──► "Where am I?" from what you can see (bearings: public/r
 map-tiles.mjs  ──► reads features straight from the map's tiles
 sheet.mjs      ──► data for the grab sheet: route, backup route, places on the way
 public/        ──► MapLibre GL + Protomaps basemap style, osgrid.js (WGS84 ⇄ OSGB36),
-                   route-query.js (typed routes like "A to B via C")
+                   plus-code.js (Plus Codes, by formula),
+                   route-query.js (typed routes like "A to B via C"),
+                   themes.js + map-style.js (themes), grid.js (grid lines and margin),
+                   marks.js (symbols), sun.js (sunrise and sunset, by formula)
 ```
 
 - The map extract (`scripts/lib/pmtiles-extract.mjs`) is plain Node. It reads

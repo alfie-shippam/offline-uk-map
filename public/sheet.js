@@ -1,7 +1,8 @@
 // The printable grab sheet. Opened from Directions; the trip is in the address after "#".
 import * as maplibregl from '/vendor/maplibre-gl/maplibre-gl.mjs';
 import { gridRef, toOSGB, inGB } from './osgrid.js';
-import { buildStyle } from './map-style.js';
+import { plusCode } from './plus-code.js';
+import { printStyle } from './map-style.js';
 import { CATEGORIES } from './resources.js';
 
 const $ = (id) => document.getElementById(id);
@@ -61,9 +62,9 @@ const codedPlaces = (places) => (places || []).flatMap(({ id, places: list }) =>
 
 function placesTable(list, mode) {
   const u = unit(mode);
-  return `<table><thead><tr><th>Map</th><th>Type</th><th>Place</th><th>Position</th><th>After</th><th>Off route</th></tr></thead><tbody>${list.map((p) => `<tr>
+  return `<table><thead><tr><th>Map</th><th>Type</th><th>Place</th><th>Position</th><th>Plus Code</th><th>After</th><th>Off route</th></tr></thead><tbody>${list.map((p) => `<tr>
     <td class="num">${p.code}</td><td>${p.category}</td><td>${esc(p.name)}${p.name !== p.kind ? ` (${esc(p.kind.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()))})` : ''}</td>
-    <td class="num ref">${esc(where([p.lon, p.lat]))}</td><td class="num">${u(p.along)}</td><td class="num">${u(Math.max(10, p.off))}</td></tr>`).join('')}</tbody></table>`;
+    <td class="num ref">${esc(where([p.lon, p.lat]))}</td><td class="num">${plusCode(p.lat, p.lon)}</td><td class="num">${u(p.along)}</td><td class="num">${u(Math.max(10, p.off))}</td></tr>`).join('')}</tbody></table>`;
 }
 
 // ---------- map picture ----------
@@ -84,7 +85,7 @@ async function drawMap(data, stops, places) {
   const protocol = new window.pmtiles.Protocol({ metadata: true });
   maplibregl.addProtocol('pmtiles', protocol.tile);
   const map = new maplibregl.Map({
-    container: box, style: buildStyle('white'), bounds, fitBoundsOptions: { padding: 45, maxZoom: 16 },
+    container: box, style: printStyle(), bounds, fitBoundsOptions: { padding: 45, maxZoom: 16 },
     interactive: false, attributionControl: false, fadeDuration: 0, pixelRatio: 3, canvasContextAttributes: { preserveDrawingBuffer: true },
   });
   try {
@@ -142,7 +143,7 @@ function render({ mode, stops }, data, places, mapHtml) {
     <h1>${esc(stops.map((s) => s.label).join(' → '))}</h1>
     <p><strong>${MODE[mode]}: ${both(main.distance)}, about ${duration(main.duration)}.</strong>
       Straight line from ${letter(0)} to ${letter(stops.length - 1)}: ${both(direct.metres)}${direct.metres >= 15 ? ` on bearing ${bearingText(direct.bearing)}` : ''}.</p>
-    <table class="stops"><tbody>${stops.map((s, i) => `<tr><td><strong>${letter(i)}</strong></td><td>${esc(s.label)}</td><td class="num ref">${esc(where(s.ll))}</td></tr>`).join('')}</tbody></table>
+    <table class="stops"><tbody>${stops.map((s, i) => `<tr><td><strong>${letter(i)}</strong></td><td>${esc(s.label)}</td><td class="num ref">${esc(where(s.ll))}</td><td class="num">Plus Code ${plusCode(s.ll[1], s.ll[0])}</td></tr>`).join('')}</tbody></table>
     ${mapHtml}
     ${mapHtml && `<p class="note">Solid line: main route, numbered as below. ${backup ? 'Dashed line: backup route. ' : ''}${places.length ? 'Codes such as W1 are in the list of places. ' : ''}Numbers and codes are left out where the map is too crowded.</p>`}
     <h2>Main route</h2>
@@ -156,6 +157,7 @@ function render({ mode, stops }, data, places, mapHtml) {
     <h2>Key places along the main route</h2>
     ${data.places ? (places.length ? placesTable(places, mode) : '<p>None found close to the route.</p>') : '<p>Not available: run setup-data with --only=resources (no internet needed).</p>'}
     <p class="note">“After” is the distance along the main route; “Off route” is a straight line. Places may have closed or moved, and springs are untreated.</p>
+    <p class="note">Plus Codes mark a spot about 14 m by 8 m. Type one into this map, or Google Maps, to find it.</p>
     <p class="note">Printed ${day(Date.now())}. Road data from ${day(data.dataDate)}. Times assume typical speeds${mode === 'car' ? ' and no traffic' : ''}. © OpenStreetMap contributors.</p>`;
 }
 
