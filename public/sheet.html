@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Grab sheet</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/vendor/maplibre-gl/maplibre-gl.css">
+  <link rel="stylesheet" href="sheet.css">
+  <script src="/vendor/pmtiles/pmtiles.js"></script>
+  <script src="/vendor/basemaps/basemaps.js"></script>
+</head>
+<body>
+  <div class="bar">
+    <button id="print" disabled>Print</button>
+    <span id="state" role="status">Working out the route…</span>
+  </div>
+  <main id="sheet"></main>
+  <script type="module" src="sheet.js"></script>
+</body>
+</html>

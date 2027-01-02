@@ -29,6 +29,8 @@ const BIKE_FACTOR = {
   trunk: 2.5, trunk_link: 2.5, primary: 1.6, primary_link: 1.6, secondary: 1.3, secondary_link: 1.3, tertiary: 1.1,
   track: 1.4, path: 1.3, bridleway: 1.4, footway: 1.5, pedestrian: 1.5, steps: 5,
 };
+const AVOID_FACTOR = 4; // roads to avoid count as this many times slower when choosing a route
+const CONNECTED_MIN = 300; // junctions; anything smaller counts as cut off (same limit as build-routing.mjs)
 const FOOT_FACTOR = { steps: 1.6, trunk: 1.2, primary: 1.1, track: 1.05 };
 
 export class Router {
@@ -40,6 +42,8 @@ export class Router {
     this.stamp = new Uint32Array(V);
     this.done = new Uint32Array(V);
     this.gen = 0;
+    this.connCache = {};
+    this.avoid = null; // optional Uint8Array per edge: 1 = use only if the alternative is much longer
     this.FERRY = g.flags.FERRY;
     this.ISLAND = g.flags.ISLAND;
     this.ROUNDABOUT = g.flags.ROUNDABOUT;
@@ -78,6 +82,36 @@ export class Router {
     for (let k = g.eGeom[e]; k < g.eGeom[e + 1]; k++) pts.push([g.gLon[k] * 1e-7, g.gLat[k] * 1e-7]);
     pts.push([g.vLon[g.eTo[e]] * 1e-7, g.vLat[g.eTo[e]] * 1e-7]);
     return pts;
+  }
+
+  /**
+   * Whether an edge belongs to the wider network for this mode: you can get both away from it and
+   * to it. The ISLAND flag ignores the mode, so it misses e.g. a footpath cars may use that only
+   * joins other footpaths. Checked on demand, by looking for CONNECTED_MIN junctions each way.
+   */
+  connected(e, mode) {
+    const cache = (this.connCache[mode] ??= new Map());
+    let ok = cache.get(e);
+    if (ok === undefined) {
+      ok = this.spreads(e, mode, 0) && this.spreads(e, mode, 1);
+      cache.set(e, ok);
+    }
+    return ok;
+  }
+
+  /** rev 0: can at least CONNECTED_MIN junctions be reached from the edge? rev 1: can they reach it? */
+  spreads(e0, mode, rev) {
+    const g = this.g, seen = new Set(), queue = [];
+    const add = (v) => { if (!seen.has(v)) { seen.add(v); queue.push(v); } };
+    if (this.edgeCost(e0, rev, mode) >= 0) add(g.eTo[e0]);
+    if (this.edgeCost(e0, 1 - rev, mode) >= 0) add(g.eFrom[e0]);
+    for (let i = 0; i < queue.length && queue.length < CONNECTED_MIN; i++) {
+      for (let k = g.adjStart[queue[i]]; k < g.adjStart[queue[i] + 1]; k++) {
+        const e = g.adj[k] >> 1, side = g.adj[k] & 1;
+        if (this.edgeCost(e, side ^ rev, mode) >= 0) add(side ? g.eFrom[e] : g.eTo[e]);
+      }
+    }
+    return queue.length >= CONNECTED_MIN;
   }
 
   /**
@@ -122,7 +156,7 @@ export class Router {
             }
             cand.frac = along ? cand.along / along : 0; // fraction of the edge from its 'from' end
             if (!bestAny || cand.d < bestAny.d) bestAny = cand;
-            if (!island && (!bestMain || cand.d < bestMain.d)) bestMain = cand;
+            if (!island && (!bestMain || cand.d < bestMain.d) && this.connected(e, mode)) bestMain = cand;
           }
         }
       }
@@ -209,8 +243,9 @@ export class Router {
       if (u === g.eTo[eb] && finishTo >= 0 && du + finishTo < best) { best = du + finishTo; bestEnd = 'to'; }
       for (let k = g.adjStart[u]; k < g.adjStart[u + 1]; k++) {
         const ad = g.adj[k], e = ad >> 1, dir = ad & 1;
-        const c = this.edgeCost(e, dir, mode);
+        let c = this.edgeCost(e, dir, mode);
         if (c < 0) continue;
+        if (this.avoid && this.avoid[e]) c *= AVOID_FACTOR;
         const v = dir === 0 ? g.eTo[e] : g.eFrom[e];
         if (done[v] === gen && stamp[v] === gen) continue;
         relax(v, du + c, ad);
@@ -263,6 +298,12 @@ export class Router {
 
   /** Route through 2+ [lon, lat] waypoints. */
   route(points, mode = 'car') {
+    const { legs, snaps } = this.plan(points, mode);
+    return this.describe(legs, snaps, mode);
+  }
+
+  /** The edges to travel between each pair of waypoints, before they are turned into directions. */
+  plan(points, mode) {
     if (!MODES[mode]) throw new Error(`Unknown mode ${mode}`);
     if (points.length < 2) throw new Error('Need at least two points');
     const snaps = points.map(([lon, lat]) => this.snap(lon, lat, mode));
@@ -278,7 +319,7 @@ export class Router {
       if (!p) throw Object.assign(new Error(`No ${mode} route found between stop ${i + 1} and stop ${i + 2}`), { status: 404 });
       legs.push(p);
     }
-    return this.describe(legs, snaps, mode);
+    return { legs, snaps };
   }
 
   /** Fold tiny steps (slip roads, junction links) into the previous one, then merge "Continue" on the same road. */

@@ -6,8 +6,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
-import { ROOT, DATA_DIR, MAP_FILE, SEARCH_DB, ASSETS_DIR, ROUTING_DIR, PORT } from './config.mjs';
+import { ROOT, DATA_DIR, MAP_FILE, SEARCH_DB, RESOURCES_DB, ASSETS_DIR, ROUTING_DIR, PORT } from './config.mjs';
 import { parseGridRef, gridRef } from './public/osgrid.js';
+import { CATEGORIES } from './public/resources.js';
+import { SIGHTS, DISTANCES, RADII } from './public/sights.js';
+import { ResourceIndex } from './resource-index.mjs';
 
 const LAN = process.argv.includes('--lan');
 const OPEN = process.argv.includes('--open');
@@ -120,7 +123,7 @@ const routing = { state: 'missing', worker: null, pending: new Map(), nextId: 1,
 function startRouting() {
   if (!fs.existsSync(path.join(ROUTING_DIR, 'graph.bin'))) return;
   routing.state = 'loading';
-  const w = new Worker(new URL('./router-worker.mjs', import.meta.url), { workerData: { dir: ROUTING_DIR } });
+  const w = new Worker(new URL('./router-worker.mjs', import.meta.url), { workerData: { dir: ROUTING_DIR, resourcesDb: RESOURCES_DB, mapFile: MAP_FILE } });
   routing.worker = w;
   w.on('message', (msg) => {
     if ('ready' in msg) {
@@ -137,25 +140,79 @@ function startRouting() {
   });
   w.on('error', (err) => { routing.state = 'error'; routing.error = err.message; console.log(`  ! Routing error: ${err.message}`); });
 }
-function route(points, mode) {
+/** Run a task ("route" or "reach") in the routing worker. */
+function inWorker(task, args) {
   return new Promise((resolve, reject) => {
     const id = routing.nextId++;
     routing.pending.set(id, { resolve, reject });
-    routing.worker.postMessage({ id, points, mode });
+    routing.worker.postMessage({ id, task, args });
   });
 }
 
-async function handleRoute(url, res) {
-  if (routing.state !== 'ready') {
-    const msg = { missing: 'Routing data not downloaded yet — run setup-data while online.', loading: 'Routing is still loading, try again in a moment.', error: `Routing failed to load: ${routing.error}` }[routing.state];
-    return json(res, 503, { error: msg, state: routing.state });
-  }
+/** Answers with the reason and returns false if routing can't be used right now. */
+function routingReady(res) {
+  if (routing.state === 'ready') return true;
+  const msg = { missing: 'Routing data not downloaded yet — run setup-data while online.', loading: 'Routing is still loading, try again in a moment.', error: `Routing failed to load: ${routing.error}` }[routing.state];
+  json(res, 503, { error: msg, state: routing.state });
+  return false;
+}
+
+/** task "route": one route. task "sheet": the same plus a backup route and places on the way, for printing. */
+async function handleRoute(url, res, task = 'route') {
+  if (!routingReady(res)) return;
   const mode = url.searchParams.get('mode') || 'car';
   const points = (url.searchParams.get('points') || '').split(';').map((p) => p.split(',').map(Number)).filter((p) => p.length === 2 && p.every(Number.isFinite));
   if (points.length < 2) return json(res, 400, { error: 'Need at least two points' });
   if (points.length > 25) return json(res, 400, { error: 'Up to 25 stops' });
-  try { json(res, 200, await route(points, mode)); }
+  try { json(res, 200, await inWorker(task, { points, mode })); }
   catch (err) { json(res, err.status || 500, { error: err.message }); }
+}
+
+// ---------- what can I get to? ----------
+const REACH_MINUTES = [15, 30, 60, 120];
+async function handleReach(url, res) {
+  if (!routingReady(res)) return;
+  const [lon, lat] = (url.searchParams.get('point') || '').split(',').map(Number);
+  const mode = url.searchParams.get('mode') || 'foot', max = Number(url.searchParams.get('minutes'));
+  if (!Number.isFinite(lon) || !Number.isFinite(lat)) return json(res, 400, { error: 'Need a starting point' });
+  if (!['car', 'bike', 'foot'].includes(mode)) return json(res, 400, { error: 'Unknown travel mode' });
+  if (!REACH_MINUTES.includes(max)) return json(res, 400, { error: `Time limit must be one of ${REACH_MINUTES.join(', ')} minutes` });
+  // Shade the chosen limit plus up to two shorter ones inside it.
+  const minutes = REACH_MINUTES.filter((m) => m <= max).slice(-3);
+  try { json(res, 200, await inWorker('reach', { lon, lat, mode, minutes })); }
+  catch (err) { json(res, err.status || 500, { error: err.message }); }
+}
+
+// ---------- where am I? ----------
+async function handleLocate(url, res) {
+  if (!routingReady(res)) return; // runs in the same worker
+  const [lon, lat] = (url.searchParams.get('point') || '').split(',').map(Number), radius = Number(url.searchParams.get('radius'));
+  let clues;
+  try { clues = JSON.parse(url.searchParams.get('clues')); } catch { /* reported below */ }
+  const ok = (c) => c && DISTANCES.some(([id]) => id === c.distance)
+    && (typeof c.name === 'string' ? /[\p{L}\p{N}]/u.test(c.name) && c.name.length <= 80 : SIGHTS.some((s) => s.id === c.sight));
+  if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lat) > 80 || !RADII.includes(radius)) return json(res, 400, { error: 'Need an area to search' });
+  if (!Array.isArray(clues) || !clues.length || clues.length > 12 || !clues.every(ok)) return json(res, 400, { error: 'Need 1 to 12 things you can see' });
+  try { json(res, 200, await inWorker('locate', { lon, lat, radius, clues })); }
+  catch (err) { json(res, 500, { error: err.message }); }
+}
+
+// ---------- resources in view ----------
+const RESOURCE_LIMIT = 1500; // per category; beyond this the page asks the user to zoom in
+let resourceIndex = null;
+function handleResources(url, res) {
+  resourceIndex ??= ResourceIndex.open(RESOURCES_DB);
+  if (!resourceIndex) return json(res, 503, { error: 'Resource index not built yet — run setup-data --only=resources (no internet needed).' });
+  const box = (url.searchParams.get('bbox') || '').split(',').map(Number);
+  if (box.length !== 4 || !box.every(Number.isFinite)) return json(res, 400, { error: 'Need bbox=west,south,east,north' });
+  const wanted = (url.searchParams.get('cats') || '').split(',');
+  const items = [], tooMany = [];
+  for (const { id } of CATEGORIES) {
+    if (!wanted.includes(id)) continue;
+    const rows = resourceIndex.inBox(id, box, RESOURCE_LIMIT + 1);
+    if (rows.length > RESOURCE_LIMIT) tooMany.push(id); else items.push(...rows);
+  }
+  json(res, 200, { items, tooMany });
 }
 
 // ---------- static files with HTTP Range support (needed for .pmtiles) ----------
@@ -208,6 +265,13 @@ const server = http.createServer((req, res) => {
     catch (err) { return json(res, 500, { error: err.message }); }
   }
   if (p === '/api/route') return handleRoute(url, res);
+  if (p === '/api/sheet') return handleRoute(url, res, 'sheet');
+  if (p === '/api/reach') return handleReach(url, res);
+  if (p === '/api/locate') return handleLocate(url, res);
+  if (p === '/api/resources') {
+    try { return handleResources(url, res); }
+    catch (err) { return json(res, 500, { error: err.message }); }
+  }
   if (p === '/api/status') {
     const map = fs.existsSync(MAP_FILE) ? fs.statSync(MAP_FILE).size : 0;
     return json(res, 200, {
@@ -215,6 +279,7 @@ const server = http.createServer((req, res) => {
       search: fs.existsSync(SEARCH_DB),
       assets: fs.existsSync(path.join(ASSETS_DIR, 'sprites', 'light.json')),
       routing: routing.state,
+      resources: fs.existsSync(RESOURCES_DB),
       dataDir: DATA_DIR,
     });
   }
@@ -246,6 +311,7 @@ server.listen(PORT, HOST, async () => {
   if (!fs.existsSync(MAP_FILE)) console.log('  ! Map data not downloaded yet — run:  npm run setup-data   (needs internet, once)');
   if (!fs.existsSync(SEARCH_DB)) console.log('  ! Search data missing — run:  npm run setup-data -- --only=search');
   if (routing.state === 'missing') console.log('  ! Routing data missing — run:  npm run setup-data -- --only=routing');
+  if (fs.existsSync(MAP_FILE) && !fs.existsSync(RESOURCES_DB)) console.log('  ! Resource index missing — run:  npm run setup-data -- --only=resources   (no internet needed)');
   if (LAN) {
     const os = await import('node:os');
     for (const addrs of Object.values(os.networkInterfaces())) {

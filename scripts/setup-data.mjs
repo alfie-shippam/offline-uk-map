@@ -2,15 +2,16 @@
 //
 //   node scripts/setup-data.mjs                 # everything, full detail
 //   node scripts/setup-data.mjs --maxzoom=14    # smaller map (less street detail)
-//   node scripts/setup-data.mjs --only=routing  # just some parts: assets,search,map,routing
+//   node scripts/setup-data.mjs --only=routing  # just some parts: assets,search,map,resources,routing
 //   node scripts/setup-data.mjs --dry-run       # show the map download size only
 //   node scripts/setup-data.mjs --keep-osm      # keep the raw OpenStreetMap files after building routing
 //
 // Interrupted downloads resume where they left off when run again.
 import fs from 'node:fs';
 import path from 'node:path';
-import { DATA_DIR, MAP_FILE, SEARCH_DB, ASSETS_DIR, ROUTING_DIR, OSM_DIR, UK_BBOX } from '../config.mjs';
+import { DATA_DIR, MAP_FILE, SEARCH_DB, RESOURCES_DB, ASSETS_DIR, ROUTING_DIR, OSM_DIR, UK_BBOX } from '../config.mjs';
 import { extract } from './lib/pmtiles-extract.mjs';
+import { buildResources } from './lib/build-resources.mjs';
 import { buildSearch } from './lib/build-search.mjs';
 import { fetchAssets } from './lib/fetch-assets.mjs';
 import { downloadFile } from './lib/download.mjs';
@@ -20,7 +21,7 @@ const args = Object.fromEntries(process.argv.slice(2).map((a) => {
   const [k, v] = a.replace(/^--/, '').split('=');
   return [k, v ?? true];
 }));
-const parts = args.only ? String(args.only).split(',') : ['assets', 'search', 'map', 'routing'];
+const parts = args.only ? String(args.only).split(',') : ['assets', 'search', 'map', 'resources', 'routing'];
 const maxZoom = Number(args.maxzoom ?? 15);
 const force = !!args.force;
 
@@ -53,6 +54,18 @@ if (parts.includes('map')) {
     console.log(`Map source: ${url} (OpenStreetMap data via Protomaps)`);
     if (fs.existsSync(MAP_FILE) && force) fs.rmSync(MAP_FILE);
     await extract({ url, out: MAP_FILE, bbox: UK_BBOX, maxZoom, dryRun: !!args['dry-run'] });
+  }
+}
+
+// Built from the map file, so it needs no download. A new map always gets a new index.
+if ((parts.includes('resources') || parts.includes('map')) && !args['dry-run']) {
+  console.log();
+  const upToDate = fs.existsSync(RESOURCES_DB) && fs.existsSync(MAP_FILE) && fs.statSync(RESOURCES_DB).mtimeMs > fs.statSync(MAP_FILE).mtimeMs;
+  if (!fs.existsSync(MAP_FILE)) console.log('Resource index skipped: it is built from the map, which is not downloaded yet.');
+  else if (upToDate && !(force && parts.includes('resources'))) console.log('Resource index already built (use --force to rebuild).');
+  else {
+    console.log('Indexing water, medical, food, fuel, shelter and tools from the map (no internet needed)…');
+    await buildResources({ mapFile: MAP_FILE, out: RESOURCES_DB });
   }
 }
 

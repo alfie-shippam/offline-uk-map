@@ -39,6 +39,32 @@ itself.
     where OpenStreetMap marks them. Bike routes avoid major roads where
     reasonable. Walking routes use footpaths, bridleways and steps.
   - Times assume typical speeds; there is no live traffic.
+- **Grab sheet.** Once a route is planned, **Grab sheet** opens a black-and-white
+  version to print or save as a PDF, for when there is no power. It has a map,
+  every turn with its grid reference and the bearing to the next one, a backup
+  route that avoids the main one where it can, and water, medical help, food,
+  fuel, shelter and tools close to the route. Bearings are from grid north; in
+  Northern Ireland and the Channel Islands positions are lat/lon and bearings
+  are from true north.
+- **Where am I?** (`W`). Works out your position without GPS, in two ways:
+  - *What I can see*: set roughly where you are, then add what's around you (a
+    church, a stream, a road number or street name on a sign) and how far away it
+    seems. Everywhere that fits is shaded, with the best spots listed.
+  - *Compass bearings*: pick two or more landmarks on the map and enter the bearing
+    from you to each. You get a grid reference and the likely margin of error, which
+    allows for about 3° of error in each bearing.
+
+  Both depend on what OpenStreetMap has recorded. Treat the answer as a strong hint,
+  and check it against what's around you.
+- **What can I get to?** (`T`, or **Reach from here** in any map popup). Pick a
+  start, a way of travelling and a limit (15 minutes to 2 hours). The map shades
+  everywhere you can reach and lists the nearest water, medical help, food, fuel,
+  shelter and tools, with travel times. Click one to see it, then
+  **Directions to here**. Times are the fastest possible; Directions may take a
+  little longer because it prefers quieter streets and paths for walking and cycling.
+- **Resources** (`R`). Show water, medical, food, fuel, shelter and tools on the
+  map. In busy areas you may need to zoom in first. This is a snapshot of
+  OpenStreetMap: places may have closed or be missing, and springs are untreated.
 - **Full detail everywhere.** Roads, streets, paths, buildings, rivers, woods,
   parks, shops, pubs, stations and other points of interest (OpenStreetMap
   data). You can zoom in to street level.
@@ -76,6 +102,7 @@ You need [Node.js](https://nodejs.org) 22.13 or newer.
    |---|---|---|
    | UK map, zoom 0–15 | ≈3.2 GB | latest OpenStreetMap build from Protomaps |
    | Routing network | ≈780 MB | built from OpenStreetMap road data (Geofabrik, 2.3 GB download, deleted afterwards) |
+   | Resource index | ≈14 MB | built from the UK map, no download |
    | Search database | ≈160 MB | GeoNames places and postcodes |
    | Fonts and icons | ≈12 MB | Protomaps basemap assets |
 
@@ -88,6 +115,9 @@ You need [Node.js](https://nodejs.org) 22.13 or newer.
    http://localhost:8765 in your browser.
 
 From then on, `start.bat` is all you need. You don't need wifi or mobile data.
+
+Already set up, but the resource index is missing? Run
+`setup-data.bat --only=resources`. It takes a few seconds and needs no internet.
 
 ### A smaller download
 
@@ -107,7 +137,7 @@ works too.
 ### Updating the map
 
 `setup-data.bat --only=map,routing --force` downloads a fresh copy of the
-OpenStreetMap data and rebuilds the routing network. New road data is
+OpenStreetMap data and rebuilds the resource index and routing network. New road data is
 published every day.
 
 ## Using it on a phone or tablet
@@ -123,10 +153,16 @@ Browsers only allow location access on `localhost` or https, so the
 ```
 setup-data.mjs ──► data/uk.pmtiles     vector tiles for the UK bounding box
                    data/search.db       SQLite: places (FTS5) + postcodes
+                   data/resources.db    SQLite: water, medical, food, fuel, shelter, tools
                    data/routing/        road graph: junctions, segments, shapes, spatial grid
                    data/assets/         glyph PBFs + sprite sheets
-server.mjs     ──► serves the app, the tiles (HTTP range requests), /api/search and /api/route
+server.mjs     ──► serves the app, the tiles (HTTP range requests), /api/search, /api/route,
+                   /api/sheet, /api/reach, /api/locate and /api/resources
 router.mjs     ──► A* route finding (runs in a worker thread) + turn-by-turn steps
+reach.mjs      ──► everywhere within a time limit: shaded areas + nearest resources
+locate.mjs     ──► "Where am I?" from what you can see (bearings: public/resection.js)
+map-tiles.mjs  ──► reads features straight from the map's tiles
+sheet.mjs      ──► data for the grab sheet: route, backup route, places on the way
 public/        ──► MapLibre GL + Protomaps basemap style, osgrid.js (WGS84 ⇄ OSGB36),
                    route-query.js (typed routes like "A to B via C")
 ```
