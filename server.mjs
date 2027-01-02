@@ -7,7 +7,8 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
 import { ROOT, DATA_DIR, MAP_FILE, SEARCH_DB, RESOURCES_DB, ASSETS_DIR, ROUTING_DIR, PORT } from './config.mjs';
-import { parseGridRef, gridRef } from './public/osgrid.js';
+import { parseGridRef, gridRef, inGB } from './public/osgrid.js';
+import { readPlusCode, parsePlusCode, completePlusCode } from './public/plus-code.js';
 import { CATEGORIES } from './public/resources.js';
 import { SIGHTS, DISTANCES, RADII } from './public/sights.js';
 import { ResourceIndex } from './resource-index.mjs';
@@ -54,9 +55,29 @@ const km = (lat1, lon1, lat2, lon2) => {
   return Math.sqrt(x * x + y * y) * 6371;
 };
 
+/** Plus Codes: "9C3W9QCJ+2V", or short with a place ("9QCJ+2V Reading") or near the map view. */
+function searchPlusCode({ code, short, place }, near) {
+  let from = null;
+  if (short) {
+    if (place) {
+      // Google Maps adds the country: "9QCJ+2V Reading, UK".
+      from = search(place, near)[0] || search(place.split(',')[0], near)[0];
+      if (!from) return [];
+    } else if (near) from = { lat: near[0], lon: near[1] };
+    code = from && completePlusCode(code, from.lat, from.lon);
+  }
+  const at = code && parsePlusCode(code);
+  if (!at || at.lat < 47.5 || at.lat > 62.5 || at.lon < -14 || at.lon > 7) return []; // off this map
+  const ref = inGB(at.lat, at.lon) ? gridRef(at.lat, at.lon, 8) : `${at.lat.toFixed(5)}, ${at.lon.toFixed(5)}`;
+  const suffix = !short ? '' : ` · closest to ${place ? [from.name, from.region].filter(Boolean).join(', ') : 'the middle of the map'}`;
+  return [{ name: code, kind: 'Plus Code', region: ref + suffix, lat: at.lat, lon: at.lon, zoom: at.length >= 10 ? 17 : at.length === 8 ? 15 : at.length === 6 ? 11 : 7 }];
+}
+
 function search(q, near) {
   q = q.trim();
   if (!q) return [];
+  const plus = readPlusCode(q);
+  if (plus) return searchPlusCode(plus, near);
   const out = [];
 
   // Coordinates: "51.5, -0.12"

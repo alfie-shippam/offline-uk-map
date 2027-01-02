@@ -1,5 +1,6 @@
 import * as maplibregl from '/vendor/maplibre-gl/maplibre-gl.mjs';
 import { gridRef, inGB } from './osgrid.js';
+import { plusCode } from './plus-code.js';
 import { buildStyle } from './map-style.js';
 import { parseRouteQuery } from './route-query.js';
 import { CATEGORIES } from './resources.js';
@@ -119,7 +120,7 @@ $('coords').addEventListener('click', () => {
 let popup = null;
 function placePopup(lngLat, { title, kind, elevation } = {}) {
   const { lat, lng: lon } = lngLat;
-  const g = osRef(lat, lon, 10);
+  const g = osRef(lat, lon, 10), plus = plusCode(lat, lon);
   const el = document.createElement('div');
   el.className = 'pop';
   el.innerHTML = `
@@ -128,6 +129,7 @@ function placePopup(lngLat, { title, kind, elevation } = {}) {
     <dl>
       <dt>Lat, lon</dt><dd>${fmtLL(lat, lon)}</dd>
       ${g ? `<dt>Grid ref</dt><dd>${g}</dd>` : ''}
+      <dt>Plus Code</dt><dd>${plus}</dd>
       ${elevation != null ? `<dt>Height</dt><dd>${Math.round(elevation)} m (${Math.round(elevation * 3.28084)} ft)</dd>` : ''}
     </dl>
     <div class="row">
@@ -147,7 +149,7 @@ function placePopup(lngLat, { title, kind, elevation } = {}) {
     addSaved({ name: name.trim() || 'Saved place', lat, lon });
     popup?.remove();
   };
-  el.querySelector('[data-act=copy]').onclick = () => copy(g ? `${g} (${fmtLL(lat, lon)})` : fmtLL(lat, lon));
+  el.querySelector('[data-act=copy]').onclick = () => copy(`${g ? `${g} (${fmtLL(lat, lon)})` : fmtLL(lat, lon)}, Plus Code ${plus}`);
   el.querySelector('[data-act=measure]').onclick = () => { popup?.remove(); startMeasure(); addMeasurePoint([lon, lat]); };
   const stopLabel = placeLabel(lat, lon, title);
   el.querySelector('[data-act=reach]').onclick = () => { popup?.remove(); openReach({ label: stopLabel, ll: [lon, lat] }); };

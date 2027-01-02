@@ -75,11 +75,14 @@ itself.
   - all 1.84 million UK postcodes: full (`SW1A 1AA`), partial (`M1 1`) or
     district only (`EH1`)
   - OS grid references: `NN 166 712`, `SU3715`, or 6, 8 or 10 figures
+  - Plus Codes: `9C3W9QCJ+2V`, or short with a place, `9QCJ+2V Reading`. A short
+    code on its own is taken as the one closest to the middle of the map
   - coordinates, for example `51.501, -0.142`
 - **OS grid references** are shown live under the cursor, in every popup and
   for saved places. Click the readout to copy it. Northern Ireland uses the
   Irish Grid, so it shows lat/lon only.
-- **Click anywhere** to see coordinates, grid reference and, for peaks, height.
+- **Click anywhere** to see coordinates, grid reference, Plus Code and, for peaks,
+  height.
 - **Measure distance** (`M`). Click points along a route and drag them to
   adjust. The total shows in km and miles.
 - **Saved places** (`S`). Star any spot, rename or delete it, and export the
@@ -164,6 +167,7 @@ locate.mjs     ──► "Where am I?" from what you can see (bearings: public/r
 map-tiles.mjs  ──► reads features straight from the map's tiles
 sheet.mjs      ──► data for the grab sheet: route, backup route, places on the way
 public/        ──► MapLibre GL + Protomaps basemap style, osgrid.js (WGS84 ⇄ OSGB36),
+                   plus-code.js (Plus Codes, by formula),
                    route-query.js (typed routes like "A to B via C")
 ```
 
